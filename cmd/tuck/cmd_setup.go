@@ -135,9 +135,8 @@ func fishQuote(s string) string {
 func (a *app) setupPath(shell string, noModify bool) error {
 	p := a.p
 	sh := detectShell(shell)
-	if sh == "powershell" || runtime.GOOS == "windows" {
-		p.Warnf("%s is not on your PATH. In PowerShell, run once:\n  %s\nthen open a new terminal.", a.paths.Bin, pathLine(a.paths.Bin))
-		return nil
+	if isWindows() {
+		return a.setupWindowsPath(noModify)
 	}
 	rc, line, err := rcFile(sh, a.paths.Bin)
 	if err != nil {
@@ -168,6 +167,60 @@ func (a *app) setupPath(shell string, noModify bool) error {
 		return fmt.Errorf("could not update %s: %w", rc, err)
 	}
 	p.Successf("added Tuck to PATH in %s; open a new terminal (or `source %s`)", rc, rc)
+	return nil
+}
+
+// winPathScript prepends $env:TUCK_SETUP_DIR to the user's Path in the
+// registry. It keeps the value's REG_EXPAND_SZ type and unexpanded entries
+// (unlike [Environment]::SetEnvironmentVariable, which flattens them), and
+// the directory arrives through the environment, never inside the script.
+const winPathScript = `$ErrorActionPreference = 'Stop'
+$d = $env:TUCK_SETUP_DIR
+$k = (Get-Item -Path 'HKCU:').OpenSubKey('Environment', $true)
+try {
+  $p = [string]$k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  if (($p -split ';') -notcontains $d) {
+    $parts = @($d) + @($p -split ';' | Where-Object { $_ })
+    $joined = $parts -join ';'
+    $k.SetValue('Path', $joined, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    # Setting any user variable broadcasts the change to new terminals.
+    [Environment]::SetEnvironmentVariable('TUCK_SETUP_DIR', '1', 'User')
+    [Environment]::SetEnvironmentVariable('TUCK_SETUP_DIR', $null, 'User')
+  }
+} finally { $k.Close() }`
+
+func (a *app) setupWindowsPath(noModify bool) error {
+	p, bin := a.p, a.paths.Bin
+	manual := "add " + bin + " to your user Path (Settings > System > About > Advanced system settings > Environment Variables)"
+	if noModify {
+		p.Infof("%s is not on your PATH. To fix it, %s, or run `tuck setup` without --no-modify-path.", bin, manual)
+		return nil
+	}
+	if !p.Interactive() && !p.Yes {
+		p.Infof("%s is not on your PATH. Re-run with --yes to let Tuck add it, or %s.", bin, manual)
+		return nil
+	}
+	ok, err := p.Confirm(fmt.Sprintf("Add %s to your user PATH?", bin))
+	if err != nil && !errors.Is(err, ui.ErrNeedsConfirmation) {
+		return err
+	}
+	if !ok {
+		p.Infof("Skipped. To do it yourself, %s.", manual)
+		return nil
+	}
+	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	if _, err := os.Stat(ps); err != nil {
+		if ps, err = exec.LookPath("powershell.exe"); err != nil {
+			return fmt.Errorf("PowerShell not found; %s", manual)
+		}
+	}
+	c := exec.Command(ps, "-NoProfile", "-NonInteractive", "-Command", winPathScript)
+	c.Env = append(os.Environ(), "TUCK_SETUP_DIR="+bin)
+	if out, err := c.CombinedOutput(); err != nil {
+		return fmt.Errorf("could not update your PATH (%v): %s\n%s", err, strings.TrimSpace(string(out)), manual)
+	}
+	p.Successf("added %s to your user PATH; open a new terminal", bin)
+	p.Infof("  for this terminal only:  %s", pathLine(bin))
 	return nil
 }
 

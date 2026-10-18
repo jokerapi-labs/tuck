@@ -165,32 +165,52 @@ func (s *State) Find(q string) (Package, error) {
 	return Package{}, fmt.Errorf("%q is ambiguous; use one of: %s", q, strings.Join(names, ", "))
 }
 
-// Lock serializes state-changing commands across processes.
-type Lock struct{ path string }
+// Lock serializes state-changing commands across processes. It is an OS
+// advisory lock (flock, or LockFileEx on Windows) on a file that is never
+// deleted, so the kernel releases it when its holder exits or crashes and
+// there are no stale locks to break.
+type Lock struct{ f *os.File }
 
-// Acquire takes the lock, waiting up to timeout and breaking stale locks.
+// Acquire takes the lock, waiting up to timeout for another process.
 func Acquire(p config.Paths, timeout time.Duration) (*Lock, error) {
+	f, err := os.OpenFile(p.Lock, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
 	deadline := time.Now().Add(timeout)
 	for {
-		f, err := os.OpenFile(p.Lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			fmt.Fprintf(f, "%d\n", os.Getpid())
+		ok, err := tryLock(f)
+		if err != nil {
 			f.Close()
-			return &Lock{path: p.Lock}, nil
+			return nil, fmt.Errorf("locking %s: %w", p.Lock, err)
 		}
-		if !errors.Is(err, os.ErrExist) {
-			return nil, err
-		}
-		if fi, serr := os.Stat(p.Lock); serr == nil && time.Since(fi.ModTime()) > 10*time.Minute {
-			_ = os.Remove(p.Lock) // stale: a crashed run
-			continue
+		if ok {
+			return &Lock{f: f}, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("another tuck process holds %s; if none is running, delete it", p.Lock)
+			f.Close()
+			return nil, errors.New("another tuck process is changing installs; try again when it finishes")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 }
 
 // Release frees the lock.
-func (l *Lock) Release() { _ = os.Remove(l.path) }
+func (l *Lock) Release() {
+	_ = unlock(l.f)
+	_ = l.f.Close()
+}
+
+// Busy reports whether another process holds the lock right now.
+func Busy(p config.Paths) bool {
+	f, err := os.OpenFile(p.Lock, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	ok, err := tryLock(f)
+	if ok {
+		_ = unlock(f)
+	}
+	return err == nil && !ok
+}

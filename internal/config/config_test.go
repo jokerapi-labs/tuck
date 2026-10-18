@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -46,7 +47,7 @@ func TestHostRoundTripAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, _ := os.Stat(p.Config)
-	if fi.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("config perms %v", fi.Mode().Perm())
 	}
 	c2, err := Load(p)

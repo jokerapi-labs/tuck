@@ -9,10 +9,12 @@ import (
 
 func isWindows() bool { return runtime.GOOS == "windows" }
 
-// pathLine is the shell line that puts dir on PATH.
+// pathLine is the shell line that puts dir on PATH: for good in a POSIX
+// shell profile, or for the current PowerShell session on Windows (where
+// `tuck setup` makes it permanent).
 func pathLine(dir string) string {
 	if isWindows() {
-		return `[Environment]::SetEnvironmentVariable("Path", ` + psQuote(dir+";") + ` + [Environment]::GetEnvironmentVariable("Path", "User"), "User")`
+		return "$env:Path = " + psQuote(dir+";") + " + $env:Path"
 	}
 	return "export PATH=" + shellQuote(dir) + `:"$PATH"`
 }

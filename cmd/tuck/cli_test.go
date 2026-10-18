@@ -184,7 +184,7 @@ func runIn(t *testing.T, stdin string, args ...string) (string, string, error) {
 func setupEnv(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skip("symlink-based installs land with Windows support")
+		t.Skip("CLI fixtures publish Unix binaries; Windows installs are covered by engine tests")
 	}
 	home := t.TempDir()
 	t.Setenv("TUCK_HOME", home)

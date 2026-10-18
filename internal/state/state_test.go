@@ -122,13 +122,17 @@ func TestLock(t *testing.T) {
 	}
 	l2.Release()
 
-	// A stale lock from a crashed process is broken.
+	// A leftover lock file (say, from a crash) is not a held lock.
 	os.WriteFile(p.Lock, []byte("999999\n"), 0o600)
-	old := time.Now().Add(-time.Hour)
-	os.Chtimes(p.Lock, old, old)
+	if Busy(p) {
+		t.Error("an unlocked file reported busy")
+	}
 	l3, err := Acquire(p, time.Second)
 	if err != nil {
-		t.Fatalf("stale lock should be broken: %v", err)
+		t.Fatalf("leftover lock file must not block: %v", err)
+	}
+	if !Busy(p) {
+		t.Error("held lock not reported busy")
 	}
 	l3.Release()
 }

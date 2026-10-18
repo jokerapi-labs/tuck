@@ -235,8 +235,8 @@ func (e *Engine) Doctor(ctx context.Context, offline bool) []Check {
 			add("package "+p.Spec, "ok", p.Current.Tag, "")
 		}
 	}
-	if _, err := os.Stat(e.Paths.Lock); err == nil {
-		add("lock", "warn", "state lock file present: "+e.Paths.Lock, "if no tuck process is running, delete it")
+	if state.Busy(e.Paths) {
+		add("lock", "warn", "another tuck process is changing installs right now", "")
 	}
 	if _, serr := e.Auth.Store.Get("https://tuck.invalid"); serr != nil {
 		add("credentials", "warn", "OS keychain unavailable: "+serr.Error(), "set TUCK_TOKEN_<HOST> or GITHUB_TOKEN/GITLAB_TOKEN instead")

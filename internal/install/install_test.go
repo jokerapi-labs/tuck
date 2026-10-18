@@ -36,8 +36,18 @@ func TestStoreRelSanitizes(t *testing.T) {
 	}
 }
 
+// needExecBits skips tests that rely on Unix permission bits, which
+// Windows file systems do not keep.
+func needExecBits(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("relies on Unix exec bits")
+	}
+}
+
 func TestFindBins(t *testing.T) {
 	t.Run("named after repo", func(t *testing.T) {
+		needExecBits(t)
 		d := t.TempDir()
 		write(t, d, "tool-1.0/tool", "x", 0o755)
 		write(t, d, "tool-1.0/helper", "x", 0o755)
@@ -48,6 +58,7 @@ func TestFindBins(t *testing.T) {
 		}
 	})
 	t.Run("single exe with different name (ripgrep -> rg)", func(t *testing.T) {
+		needExecBits(t)
 		d := t.TempDir()
 		write(t, d, "ripgrep-15/rg", "x", 0o755)
 		write(t, d, "ripgrep-15/complete/_rg", "x", 0o644)
@@ -57,6 +68,7 @@ func TestFindBins(t *testing.T) {
 		}
 	})
 	t.Run("raw platform-suffixed binary takes repo name", func(t *testing.T) {
+		needExecBits(t)
 		d := t.TempDir()
 		write(t, d, "jq-linux-amd64", "x", 0o755)
 		b, err := FindBins(d, "jq", nil, "linux")
@@ -65,6 +77,7 @@ func TestFindBins(t *testing.T) {
 		}
 	})
 	t.Run("several unrelated executables is an error", func(t *testing.T) {
+		needExecBits(t)
 		d := t.TempDir()
 		write(t, d, "a", "x", 0o755)
 		write(t, d, "b", "x", 0o755)
@@ -74,6 +87,7 @@ func TestFindBins(t *testing.T) {
 		}
 	})
 	t.Run("explicit bins", func(t *testing.T) {
+		needExecBits(t)
 		d := t.TempDir()
 		write(t, d, "dist/bin/one", "x", 0o755)
 		write(t, d, "dist/bin/two", "x", 0o755)
@@ -86,6 +100,7 @@ func TestFindBins(t *testing.T) {
 		}
 	})
 	t.Run("ambiguous explicit name", func(t *testing.T) {
+		needExecBits(t)
 		d := t.TempDir()
 		write(t, d, "x/tool", "x", 0o755)
 		write(t, d, "y/tool", "x", 0o755)
@@ -121,6 +136,7 @@ func TestFindBins(t *testing.T) {
 		}
 	})
 	t.Run("symlinks are not executables", func(t *testing.T) {
+		needExecBits(t)
 		d := t.TempDir()
 		write(t, d, "real", "x", 0o755)
 		os.Symlink("real", filepath.Join(d, "link"))

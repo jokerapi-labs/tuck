@@ -2,21 +2,29 @@ name: release
 on:
   push:
     tags: ["v*"]
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
+permissions: {}
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write        # create the release
+      id-token: write        # sign provenance (Sigstore)
+      attestations: write    # store provenance on GitHub
     steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod }
-      - uses: goreleaser/goreleaser-action@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: { go-version-file: go.mod, cache: false }
+      - run: go test -count=1 ./...
+      - uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
         with: { version: "~> v2", args: release --clean }
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/attest-build-provenance@v1
-        with: { subject-path: "dist/*.tar.gz" }
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      - id: sums
+        run: echo "path=dist/tuck_${GITHUB_REF_NAME#v}_checksums.txt" >> "$GITHUB_OUTPUT"
+      # Provenance for every file listed in the checksums file. `tuck` and
+      # `gh attestation verify` check it against this repository and workflow.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-checksums: "${{ steps.sums.outputs.path }}" }

@@ -23,6 +23,10 @@ func (a *app) pathHint() {
 			return
 		}
 	}
+	if isWindows() {
+		a.p.Warnf("%s is not on your PATH yet. Run `tuck setup` to add it (for this terminal only:  %s)", a.paths.Bin, pathLine(a.paths.Bin))
+		return
+	}
 	a.p.Warnf("%s is not on your PATH yet. Run `tuck setup` to add it, or add it yourself:\n  %s", a.paths.Bin, pathLine(a.paths.Bin))
 }
 
