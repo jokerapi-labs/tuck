@@ -2,71 +2,94 @@
 
 > Your tools. Tucked in.
 
-Tuck installs developer tools straight from Git release assets, from any supported Git host, and verifies them before they touch your `PATH`. No registry, no publishing step, no install scripts.
+Tuck installs developer tools straight from Git release assets, from GitHub,
+GitLab, Gitea/Forgejo or your own server, and verifies them before they touch
+your `PATH`. There's no registry, no publishing step and no install scripts.
 
-**Status: pre-alpha.** The CLI works end to end on macOS and Linux against GitHub and GitLab (including self-hosted). Windows, attestation verification and a catalog are not built yet. See [Status](#status).
+**Status: pre-release.** Works end to end on macOS, Linux and Windows. It
+installs from GitHub (including Enterprise), GitLab (including self-managed),
+Gitea and Forgejo. The first public release is pending. See [Status](#status).
 
 ```sh
-tuck in sharkdp/bat            # install the latest release
-tuck in gl:group/sub/tool@1.4  # GitLab, pinned version
-tuck peek BurntSushi/ripgrep   # show what would be installed, install nothing
+curl -fsSL https://tuck.jokerapi.com/install.sh | sh     # Windows: irm https://tuck.jokerapi.com/install.ps1 | iex
+tuck setup                     # put Tuck on your PATH (asks first)
+
+tuck search ripgrep            # find a tool
+tuck in BurntSushi/ripgrep     # install the latest release, verified
 tuck up                        # upgrade everything (never downgrades, skips pins)
-tuck rollback sharkdp/bat      # go back to the previous version
+tuck rollback ripgrep          # back to the previous version
+tuck audit                     # tampering, repository changes, security advisories
 ```
 
 ## Why Tuck
 
-- **Zero-manifest.** Point it at `owner/repo`. Tuck picks the right asset for your OS, architecture and libc by name.
-- **Verified by default.** An install needs a checksum from the publisher (a checksums file or the host's asset digest), or an explicit `--allow-unverified`. Every install shows its trust tier.
-- **Safe extraction.** Path traversal, escaping links, special files and oversized archives are rejected.
-- **Atomic and reversible.** Installs are staged then committed. Previous versions are kept so rollback is instant.
-- **Reproducible.** `tuck.toml` plus `tuck.lock` pin versions, per-platform checksums and the commit; `tuck sync --frozen` fails on any drift, including a tag that was moved.
-- **Any host.** GitHub and GitLab today. Add self-hosted instances with `tuck host add`.
-- **Careful with credentials.** Tokens come from `TUCK_TOKEN_<HOST>`, `GH_TOKEN`/`GITHUB_TOKEN`, `GITLAB_TOKEN` or the OS keychain. They are only sent to their own host and are redacted from all output.
+- **Zero-manifest.** Point it at `owner/repo`. Tuck picks the right asset for
+  your OS, architecture and libc by name. That choice is tested against the
+  real releases of 50+ popular tools.
+- **Verified by default.** An install needs a checksum from the publisher (a
+  checksums file or the host's asset digest), or an explicit
+  `--allow-unverified`. When two sources exist, they must agree. Every install
+  shows its trust tier.
+- **Any host, any number of them.** Add your company's GitLab or GitHub
+  Enterprise once (`tuck host add work https://git.corp.example`), make it your
+  default if you like, or use a server once with `--host <url>`.
+- **Private repositories.** `tuck auth login <host>` stores a personal access
+  token in your OS keychain. It is only ever sent to that host, never printed,
+  and checked for over-broad scopes and expiry when you add it.
+- **Reproducible.** `tuck.toml` plus `tuck.lock` pin versions, per-platform
+  checksums and commits. `tuck sync --frozen` fails on any drift, including a
+  tag that was moved or an asset that was replaced.
+- **Safe and reversible.** Hostile archives are rejected, installs are staged
+  and atomic, previous versions are kept, and `tuck audit` detects
+  executables that changed after install.
+
+## Documentation
+
+| | |
+|---|---|
+| [Getting started](docs/guide/getting-started.md) | install, first tool, everyday commands |
+| [Hosts and credentials](docs/guide/hosts-and-auth.md) | private repos and PATs, GitHub Enterprise, self-hosted GitLab, default host, several accounts |
+| [Projects and CI](docs/guide/projects-and-ci.md) | `tuck.toml`, `tuck.lock`, `tuck sync`, the GitHub Action |
+| [Publishing](docs/guide/publishing.md) | make your tool install well; the optional `tuck.json` |
+| [Security model](docs/security.md) | what Tuck defends against, and what it does not |
+| [CLI reference](docs/reference/cli.md) | every command and flag (generated, always current) |
+| [RFCs](docs/rfcs/) | the standard: [spec grammar](docs/rfcs/RFC-001-package-spec.md), [resolution and trust](docs/rfcs/RFC-002-resolution-and-trust.md), [file formats](docs/rfcs/RFC-003-manifest-and-lockfile.md), [hosts and credentials](docs/rfcs/RFC-004-hosts-and-credentials.md) |
 
 ## Package specs
 
 | Form | Example |
 |---|---|
 | Bare (default host) | `sharkdp/bat`, `sharkdp/bat@0.24.0` |
-| Prefixed | `gh:sharkdp/bat`, `gl:group/sub/tool@latest` |
-| Host alias | `work:team/tool` (after `tuck host add work https://git.example.com`) |
-| URL | `https://git.example.com/team/tool@v2.1.0` |
-| Commit | `owner/repo@#abc1234` (parsed, but installing from a bare commit is not supported: releases only) |
+| Builtin host | `gh:sharkdp/bat`, `gl:group/sub/tool`, `codeberg:owner/tool`, `gitea:owner/tool` |
+| Your alias | `work:team/tool` (after `tuck host add work https://git.corp.example`) |
+| URL | `https://git.corp.example/team/tool@v2.1.0` |
 
 Full grammar: [RFC-001](docs/rfcs/RFC-001-package-spec.md).
 
 ## Commands
 
-| Command | Aliases | Purpose |
-|---|---|---|
-| `in <spec>` | `install` | Install (`--asset`, `--bin`, `--pin`, `--dry-run`, `--allow-unverified`, `--force`) |
-| `out <name>` | `uninstall` | Remove |
-| `up [name]` | `upgrade` | Upgrade; `--check` only reports |
-| `peek <spec>` | `info` | Show the install plan |
-| `list` | `ls` | Installed tools |
-| `pin` / `unpin` / `rollback` | | Control versions |
-| `add` / `lock` / `sync` | | Project file `tuck.toml` and `tuck.lock` (`sync --frozen` for CI) |
-| `host`, `auth` | | Configure Git hosts and credentials |
-| `validate` / `init` | | Author a `tuck.json` manifest |
-| `tidy`, `cache clean`, `doctor`, `self-update`, `version` | | Maintenance |
+| | |
+|---|---|
+| Getting started | `setup`, `search`, `peek` |
+| Tools | `in`, `out`, `up`, `list`, `which`, `pin`, `unpin`, `rollback`, `audit` |
+| Projects | `add`, `lock`, `sync` |
+| Hosts and credentials | `host add\|list\|default\|remove`, `auth login\|status\|logout` |
+| Authors | `init`, `validate` |
+| Maintenance | `doctor`, `tidy`, `cache clean`, `self-update`, `version`, `completion` |
 
-Global flags: `--json`, `--yes`, `--quiet`, `--verbose`, `--no-color`.
-
-Exit codes: `0` ok, `1` error, `2` usage, `3` security (checksum mismatch, unsafe archive, moved tag, repository identity change, unverified), `4` auth or rate limit.
+Every command takes `--json`, `--yes`, `--quiet`, `--verbose` and
+`--no-color`. Exit codes: `0` ok, `1` error, `2` usage, `3` security
+(checksum mismatch, unsafe archive, moved tag, repository identity change,
+unverified, failed audit), `4` auth or rate limit.
 
 ## Trust tiers
 
 | Tier | Meaning |
 |---|---|
 | T0 | Unverified. Blocked unless `--allow-unverified`. |
-| T1 | Checksums file from the publisher, or the host-reported asset digest. |
-| T2 | Checksums declared by the repository's `tuck.json`. |
-| T3 | Attested provenance. *Planned.* |
-
-## For authors
-
-A `tuck.json` is optional. It describes asset name templates and where checksums live, never per-release hashes, never scripts. Schema: [`schema/v1.json`](schema/v1.json). Examples for Go, Rust, Node and shell tools: [`examples/`](examples/).
+| T1 | Checksums file from the release, or the host-reported asset digest. |
+| T2 | Checksums file declared by the repository's `tuck.json`. |
+| T3 | Verified build provenance. *Planned for v0.4.* |
 
 ## Build and test
 
@@ -75,23 +98,20 @@ go build -o bin/tuck ./cmd/tuck
 go vet ./... && go test -race -count=1 ./...
 ```
 
-Try it without touching your real setup: `TUCK_HOME=$(mktemp -d) ./bin/tuck in sharkdp/bat`.
-
-Anonymous GitHub use is limited by the REST API quota. Tuck avoids it where it can (Git protocol for tag lookups, raw host for manifests, zero API calls for `sync` from a lockfile), but set `GH_TOKEN` for heavy use.
+Try it without touching your real setup:
+`TUCK_HOME=$(mktemp -d) ./bin/tuck in sharkdp/bat`.
 
 ## Status
 
 | Area | State |
 |---|---|
-| Core CLI, GitHub, GitLab, lockfile, rollback, keychain auth | Working |
+| Core CLI, lockfile, rollback, audit, setup, keychain auth | Working, tested |
+| GitHub, GitHub Enterprise, GitLab, Gitea/Forgejo | Working, tested against fakes; real-host smoke tests pending |
+| macOS, Linux, Windows | Working; Windows covered by unit tests, CI runs all three |
 | Manifest schema, `validate`, `init`, examples | Working |
-| CI and release config | Written, unexercised until the first tag |
-| Windows, attestation (T3), `audit`, Gitea/Forgejo, catalog | Not built |
+| Installers, release pipeline, GitHub Action | Written and linted; first exercised by the first tag |
+| Provenance verification (T3), signatures, catalog | Not built |
 
-Detailed progress and roadmap: [docs/plan.md](docs/plan.md).
+Roadmap: [docs/plan.md](https://github.com/jokerapi-labs/tuck/blob/main/docs/plan.md).
 
-## Project docs
-
-[Plan](docs/plan.md) · [RFCs](docs/rfcs/) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
-
-License: [Apache-2.0](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · License: [Apache-2.0](LICENSE)

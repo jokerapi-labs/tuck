@@ -27,6 +27,9 @@ func (a *app) cmdSetup() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "setup",
 		Short: "Get started: put Tuck's bin directory on PATH and check your setup",
+		Example: `  tuck setup                     asks before changing your shell profile
+  tuck setup --yes               no questions
+  tuck setup --no-modify-path    only print what to add`,
 		Long: `Prepare Tuck for use. It creates Tuck's directories, offers to add its bin
 directory to your shell's PATH (asking first; it only ever appends one clearly
 marked block, and running it again changes nothing), and tells you about

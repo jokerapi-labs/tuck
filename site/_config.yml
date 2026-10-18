@@ -1,0 +1,21 @@
+# Site for tuck.jokerapi.com, assembled by .github/workflows/pages.yml from
+# README.md (home page), docs/, schema/ and the installers.
+title: Tuck
+description: Your tools. Tucked in. Verified installs from Git release assets.
+theme: jekyll-theme-primer
+markdown: kramdown
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-titles-from-headings
+  - jekyll-default-layout
+relative_links:
+  enabled: true
+  collections: false
+# Internal planning documents are not published.
+exclude:
+  - docs/plan.md
+  - docs/plan-v1-archive.md
+include:
+  - install.sh
+  - install.ps1

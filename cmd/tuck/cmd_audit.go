@@ -11,6 +11,9 @@ func (a *app) cmdAudit() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "audit [package]...",
 		Short: "Check installed tools for tampering, advisories and identity changes",
+		Example: `  tuck audit                 everything, including online checks
+  tuck audit --offline       local checks only
+  tuck audit ripgrep --json  one package, machine-readable (exit code 3 on failure)`,
 		Long: `Audit installed packages:
 
   modified    an executable no longer matches the hash recorded at install

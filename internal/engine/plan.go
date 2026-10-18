@@ -205,6 +205,11 @@ func (e *Engine) loadManifest(ctx context.Context, p *Plan) error {
 		return fmt.Errorf("this package requires tuck >= %s (you have %s); run `tuck self-update`", m.MinTuck, Version)
 	}
 	p.Manifest = m
+	if m.Provenance != nil {
+		// Never silently drop a guarantee the publisher asked for.
+		p.Warnings = append(p.Warnings, fmt.Sprintf("the publisher declares %s provenance, which this version of Tuck does not verify yet; "+
+			"the install is checksum-verified only. To check provenance yourself: gh attestation verify <file> --repo %s", m.Provenance.Type, p.Target.Repo.Path))
+	}
 	return nil
 }
 

@@ -38,7 +38,9 @@ func (a *app) cmdPeek() *cobra.Command {
 		Use:     "peek <package>",
 		Aliases: []string{"info"},
 		Short:   "Show a package's source, versions and what would be installed",
-		Args:    cobra.ExactArgs(1),
+		Example: `  tuck peek BurntSushi/ripgrep
+  tuck peek gl:gitlab-org/cli --json`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err

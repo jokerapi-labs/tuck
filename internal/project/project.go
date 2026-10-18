@@ -65,16 +65,23 @@ func Find(dir string) (string, error) {
 	}
 	for {
 		p := filepath.Join(d, ConfigName)
-		if _, err := os.Stat(p); err == nil {
+		switch _, err := os.Stat(p); {
+		case err == nil:
 			return p, nil
+		case !errors.Is(err, os.ErrNotExist):
+			// Never skip past a project file we cannot read to a parent one.
+			return "", fmt.Errorf("cannot read %s: %w", p, err)
 		}
 		parent := filepath.Dir(d)
 		if parent == d {
-			return "", fmt.Errorf("no %s found in %s or any parent directory; create one with `tuck add` or by hand", ConfigName, dir)
+			return "", fmt.Errorf("%w in %s or any parent directory; create one with `tuck add` or by hand", ErrNoProject, dir)
 		}
 		d = parent
 	}
 }
+
+// ErrNoProject means no tuck.toml was found.
+var ErrNoProject = errors.New("no " + ConfigName + " found")
 
 // Load reads tuck.toml at path.
 func Load(path string) (*File, error) {

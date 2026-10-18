@@ -171,6 +171,9 @@ host is declared in tuck.toml, so the project works on every machine.`,
 			cwd, _ := os.Getwd()
 			path, ferr := project.Find(cwd)
 			var f *project.File
+			if ferr != nil && !errors.Is(ferr, project.ErrNoProject) {
+				return ferr
+			}
 			if ferr != nil {
 				path = filepath.Join(cwd, project.ConfigName)
 				f = &project.File{Tools: map[string]string{}, Platforms: project.DefaultPlatforms, Dir: cwd}
@@ -231,7 +234,9 @@ func (a *app) cmdLock() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "lock [tool]...",
 		Short: "Resolve tuck.toml into tuck.lock",
-		Long:  "Resolve every tool in tuck.toml to an exact tag, commit and per-platform artifact checksum, and write tuck.lock. Commit tuck.lock to your repository.",
+		Example: `  tuck lock             resolve every tool
+  tuck lock ripgrep     re-resolve one tool (e.g. after changing its version)`,
+		Long: "Resolve every tool in tuck.toml to an exact tag, commit and per-platform artifact checksum, and write tuck.lock. Commit tuck.lock to your repository.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
@@ -252,6 +257,8 @@ func (a *app) cmdSync() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sync [tool]...",
 		Short: "Install exactly what tuck.lock records",
+		Example: `  tuck sync                    on your machine
+  tuck sync --frozen --yes     in CI`,
 		Long: `Install the tools in tuck.lock for this platform, verifying each artifact
 against the locked checksum and each tag against the locked commit.
 

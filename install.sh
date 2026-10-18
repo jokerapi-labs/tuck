@@ -44,8 +44,11 @@ main() {
   if [ -n "${TUCK_VERSION:-}" ]; then
     ver=${TUCK_VERSION#v}
   else
-    ver=$(curl -fsSL --proto '=https' --tlsv1.2 "https://api.github.com/repos/$repo/releases/latest" |
-      sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1)
+    # The releases/latest page redirects to .../tag/vX.Y.Z; no API rate limit.
+    url=$(curl -fsSLI --proto '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") ||
+      die "could not reach github.com"
+    ver=${url##*/tag/}
+    ver=${ver#v}
   fi
   case "$ver" in
     '' | *[!0-9A-Za-z.+-]*) die "could not determine a valid version (got '$ver')" ;;

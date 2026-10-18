@@ -223,6 +223,10 @@ default (tuck host default work), or use a host once without adding it
 	def := &cobra.Command{
 		Use:   "default [alias]",
 		Short: "Show or set the host used for bare owner/repo",
+		Example: `  tuck host default              show it and where it comes from
+  tuck host default work         bare owner/repo now installs from "work"
+  tuck host default --unset      back to github.com
+  TUCK_DEFAULT_HOST=work tuck in team/tool    for one command or CI job`,
 		Long: `Show or set the default host for bare owner/repo specs.
 
 The default is chosen in this order: --host on the command, the
@@ -330,7 +334,8 @@ Tokens are looked up in this order:
   1. the alias's own variable (tuck host add --token-env NAME)
   2. a token saved with 'tuck auth login <alias>'
   3. TUCK_TOKEN_<HOST>, e.g. TUCK_TOKEN_GITLAB_CORP_EXAMPLE
-  4. GH_TOKEN / GITHUB_TOKEN (github.com only), GITLAB_TOKEN (gitlab.com only)
+  4. GH_TOKEN / GITHUB_TOKEN (github.com only), GITLAB_TOKEN (gitlab.com only),
+     CODEBERG_TOKEN (codeberg.org only)
   5. a token saved with 'tuck auth login <url>'`,
 	}
 

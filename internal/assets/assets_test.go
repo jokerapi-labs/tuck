@@ -2,6 +2,7 @@ package assets
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jokerapi-labs/tuck/internal/platform"
@@ -242,4 +243,28 @@ func TestGlobOverride(t *testing.T) {
 	if _, err = Select(mk("a"), linuxAMD, Options{Glob: "["}); err == nil {
 		t.Fatal("expected bad pattern error")
 	}
+}
+
+// FuzzSelect: any set of asset names must not panic, and the selector must
+// never pick a checksum, signature or package file.
+func FuzzSelect(f *testing.F) {
+	f.Add("tool_1.0_linux_amd64.tar.gz\ntool_1.0_checksums.txt\ntool_1.0_linux_amd64.tar.gz.sha256", "tool")
+	f.Add("kubectx_v1_linux_x86_64.tar.gz\nkubens_v1_linux_x86_64.tar.gz", "kubectx")
+	f.Add("x.tar.xz.b3\nx-linux-amd64\nSHA256SUMS", "x")
+	f.Fuzz(func(t *testing.T, list, name string) {
+		names := strings.Split(list, "\n")
+		if len(names) > 200 {
+			return
+		}
+		for _, p := range []platform.Platform{darwinARM, linuxAMD, winAMD} {
+			sel, err := Select(mk(names...), p, Options{Name: name})
+			if err != nil {
+				continue
+			}
+			f := classify(sel.Asset.Name, name)
+			if f.ancillary || f.nonPortable || !f.supported {
+				t.Fatalf("selected a non-installable asset %q (%+v)", sel.Asset.Name, f)
+			}
+		}
+	})
 }

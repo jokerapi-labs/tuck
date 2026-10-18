@@ -28,8 +28,10 @@
 
   $ver = $env:TUCK_VERSION
   if (-not $ver) {
-    $rel = Invoke-RestMethod -UseBasicParsing -Headers @{ 'User-Agent' = 'tuck-installer' } "https://api.github.com/repos/$repo/releases/latest"
-    $ver = $rel.tag_name
+    # The releases/latest page redirects to .../tag/vX.Y.Z; no API rate limit.
+    $resp = Invoke-WebRequest -UseBasicParsing -Method Head -Uri "https://github.com/$repo/releases/latest"
+    $final = if ($resp.BaseResponse.PSObject.Properties['ResponseUri']) { $resp.BaseResponse.ResponseUri } else { $resp.BaseResponse.RequestMessage.RequestUri }
+    $ver = ("$final" -split '/tag/')[-1]
   }
   $ver = "$ver".TrimStart('v')
   if ($ver -notmatch '^[0-9A-Za-z.+-]+$') { throw "could not determine a valid version (got '$ver')" }

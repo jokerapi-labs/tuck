@@ -1,0 +1,51 @@
+name: pages
+on:
+  push:
+    branches: [main]
+    paths: [README.md, SECURITY.md, CONTRIBUTING.md, "docs/**", "schema/**", "site/**", install.sh, install.ps1, .github/workflows/pages.yml]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Assemble site
+        run: |
+          mkdir _src
+          cp -R site/. _src/
+          cp README.md _src/index.md
+          cp -R docs schema SECURITY.md CONTRIBUTING.md LICENSE install.sh install.ps1 _src/
+          # Pages are Markdown, not templates: keep expression examples in
+          # the docs literal by turning Liquid off after each title line.
+          find _src -name '*.md' -print0 | while IFS= read -r -d '' f; do
+            awk 'NR==1 { print; print "{% raw %}"; next } { print } END { print "{% endraw %}" }' "$f" > "$f.tmp"
+            mv "$f.tmp" "$f"
+          done
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
+        with: { source: ./_src, destination: ./_site }
+      - name: Check the installers are served verbatim
+        run: |
+          cmp install.sh _site/install.sh
+          cmp install.ps1 _site/install.ps1
+          cmp schema/v1.json _site/schema/v1.json
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

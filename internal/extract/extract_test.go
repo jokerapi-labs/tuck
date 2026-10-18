@@ -319,3 +319,55 @@ func TestWindowsBareBinaryGetsExe(t *testing.T) {
 		t.Errorf("existing .exe kept: %s", got)
 	}
 }
+
+// FuzzExtract feeds arbitrary bytes to every unpacker. Whatever the input, it
+// must not panic, and nothing may be created outside the destination.
+func FuzzExtract(f *testing.F) {
+	f.Add(mustRead(f, makeTarGzF(f)), "a.tar.gz")
+	f.Add([]byte("PK\x03\x04garbage"), "a.zip")
+	f.Add([]byte{0x1f, 0x8b, 0x08}, "a.gz")
+	f.Add([]byte{0xfd, '7', 'z', 'X', 'Z', 0}, "a.tar.xz")
+	f.Add([]byte("BZh91AY&SY"), "a.tar.bz2")
+	f.Fuzz(func(t *testing.T, data []byte, name string) {
+		exts := []string{".tar.gz", ".zip", ".tar.xz", ".tar.bz2", ".tar", ".gz", ".xz", ".bz2", ""}
+		ext := exts[len(name)%len(exts)]
+		outer := t.TempDir()
+		dest := filepath.Join(outer, "dest")
+		if err := os.Mkdir(dest, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		src := filepath.Join(outer, "src")
+		if err := os.WriteFile(src, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = Extract(src, "asset"+ext, dest, Limits{MaxTotalBytes: 1 << 20, MaxFileBytes: 1 << 20, MaxFiles: 100})
+		entries, _ := os.ReadDir(outer)
+		for _, e := range entries {
+			if e.Name() != "dest" && e.Name() != "src" {
+				t.Fatalf("extraction wrote outside its destination: %s", e.Name())
+			}
+		}
+	})
+}
+
+func makeTarGzF(f *testing.F) string {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	tw.WriteHeader(&tar.Header{Name: "tool-1.0/tool", Mode: 0o755, Size: 2, Typeflag: tar.TypeReg})
+	tw.Write([]byte("hi"))
+	tw.WriteHeader(&tar.Header{Name: "tool-1.0/link", Typeflag: tar.TypeSymlink, Linkname: "tool"})
+	tw.Close()
+	gz.Close()
+	p := filepath.Join(f.TempDir(), "seed.tar.gz")
+	os.WriteFile(p, buf.Bytes(), 0o644)
+	return p
+}
+
+func mustRead(f *testing.F, p string) []byte {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		f.Fatal(err)
+	}
+	return b
+}

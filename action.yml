@@ -1,0 +1,70 @@
+name: Setup Tuck
+description: Install Tuck (checksum-verified) and, optionally, the tools pinned in tuck.lock
+author: jokerapi-labs
+branding:
+  icon: download
+  color: blue
+inputs:
+  version:
+    description: Tuck version to install, e.g. 0.3.0 (default latest)
+    required: false
+    default: ""
+  sync:
+    description: Run `tuck sync` to install the tools locked in tuck.lock
+    required: false
+    default: "true"
+  working-directory:
+    description: Directory containing tuck.toml and tuck.lock
+    required: false
+    default: "."
+  token:
+    description: Token for GitHub API requests (raises rate limits, reaches private repositories)
+    required: false
+    default: ${{ github.token }}
+outputs:
+  version:
+    description: The installed Tuck version
+    value: ${{ steps.version.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - name: Install tuck (macOS, Linux)
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        TUCK_VERSION: ${{ inputs.version }}
+        TUCK_BIN_DIR: ${{ runner.temp }}/tuck-bin
+      run: |
+        sh "$GITHUB_ACTION_PATH/install.sh"
+        echo "$TUCK_BIN_DIR" >> "$GITHUB_PATH"
+        echo "${TUCK_HOME:-$HOME/.tuck}/bin" >> "$GITHUB_PATH"
+    - name: Install tuck (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        TUCK_VERSION: ${{ inputs.version }}
+        TUCK_BIN_DIR: ${{ runner.temp }}\tuck-bin
+        TUCK_NO_MODIFY_PATH: "1"
+      run: |
+        & "$env:GITHUB_ACTION_PATH\install.ps1"
+        Add-Content -Path $env:GITHUB_PATH -Value $env:TUCK_BIN_DIR
+        $home_ = if ($env:TUCK_HOME) { $env:TUCK_HOME } else { Join-Path $HOME '.tuck' }
+        Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $home_ 'bin')
+    - id: version
+      shell: bash
+      run: echo "version=$(tuck version --json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')" >> "$GITHUB_OUTPUT"
+    - name: Install locked tools
+      if: inputs.sync == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        if [ -f tuck.lock ]; then
+          tuck sync --frozen --yes
+        elif [ -f tuck.toml ]; then
+          echo "::error::tuck.toml has no tuck.lock next to it; run 'tuck lock' and commit tuck.lock"
+          exit 1
+        else
+          echo "no tuck.lock here; skipping sync"
+        fi

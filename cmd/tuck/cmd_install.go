@@ -44,6 +44,14 @@ func (a *app) cmdIn() *cobra.Command {
 		Use:     "in <package>...",
 		Aliases: []string{"install"},
 		Short:   "Install packages",
+		Example: `  tuck in BurntSushi/ripgrep                    latest release from GitHub
+  tuck in sharkdp/bat sharkdp/fd                 several at once
+  tuck in junegunn/fzf@0.55.0 --pin              an exact version, kept by 'tuck up'
+  tuck in gl:gitlab-org/cli                      from GitLab
+  tuck in work:platform/deploy-tool              from a host alias (tuck host add)
+  tuck in team/tool --host https://git.corp.example   one-off host, nothing saved
+  tuck in cli/cli --asset '*linux*amd64.tar.gz'  choose the asset yourself
+  tuck in owner/tool --dry-run                   show the plan only`,
 		Long: `Install one or more packages. A package is a Git repository with release
 artifacts:
 
@@ -255,8 +263,10 @@ func (a *app) cmdOut() *cobra.Command {
 		ValidArgsFunction: completeInstalled,
 		Aliases:           []string{"uninstall", "remove", "rm"},
 		Short:             "Uninstall packages managed by Tuck",
-		Long:              "Remove a package's executables and files from Tuck's managed directory. This only affects this machine; it never touches the remote repository.",
-		Args:              cobra.MinimumNArgs(1),
+		Example: `  tuck out ripgrep
+  tuck out sharkdp/bat sharkdp/fd --yes`,
+		Long: "Remove a package's executables and files from Tuck's managed directory. This only affects this machine; it never touches the remote repository.",
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
@@ -319,7 +329,10 @@ func (a *app) cmdUp() *cobra.Command {
 		ValidArgsFunction: completeInstalled,
 		Aliases:           []string{"upgrade"},
 		Short:             "Upgrade installed packages",
-		Long:              "Upgrade the named packages, or all of them, to the newest release. Shows the planned changes first. Pinned packages are skipped.",
+		Example: `  tuck up                 upgrade everything (asks first)
+  tuck up --check         only list what would change
+  tuck up ripgrep --yes   one package, no prompt`,
+		Long: "Upgrade the named packages, or all of them, to the newest release. Shows the planned changes first. Pinned packages are skipped.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
@@ -483,8 +496,10 @@ func (a *app) cmdPin() *cobra.Command {
 		Use:               "pin <package> [version]",
 		ValidArgsFunction: completeInstalled,
 		Short:             "Pin a package so `tuck up` leaves it alone",
-		Long:              "Pin an installed package at its current version, or install and pin a specific version.",
-		Args:              cobra.RangeArgs(1, 2),
+		Example: `  tuck pin ripgrep            keep the installed version
+  tuck pin ripgrep 14.1.0     install and keep 14.1.0`,
+		Long: "Pin an installed package at its current version, or install and pin a specific version.",
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
@@ -543,8 +558,10 @@ func (a *app) cmdRollback() *cobra.Command {
 		Use:               "rollback <package>",
 		ValidArgsFunction: completeInstalled,
 		Short:             "Switch back to the previously installed version",
-		Long:              "Switch to the previous version still kept in the store and pin it, so the next `tuck up` does not undo the rollback. Run `tuck unpin` to resume upgrades.",
-		Args:              cobra.ExactArgs(1),
+		Example: `  tuck rollback ripgrep
+  tuck unpin ripgrep          resume upgrades later`,
+		Long: "Switch to the previous version still kept in the store and pin it, so the next `tuck up` does not undo the rollback. Run `tuck unpin` to resume upgrades.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
