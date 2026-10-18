@@ -38,6 +38,7 @@ type fakeHost struct {
 	blobs    map[string][]byte  // asset name -> bytes (as downloaded)
 	repoID   string
 	opened   []string
+	urls     []string
 }
 
 func (f *fakeHost) Type() string { return "github" }
@@ -75,6 +76,7 @@ func (f *fakeHost) ReadFile(_ context.Context, _ provider.Repo, ref, path string
 func (f *fakeHost) RepoID(context.Context, provider.Repo) (string, error) { return f.repoID, nil }
 func (f *fakeHost) Open(_ context.Context, _ provider.Repo, a provider.Asset) (io.ReadCloser, error) {
 	f.opened = append(f.opened, a.Name)
+	f.urls = append(f.urls, a.URL)
 	b, ok := f.blobs[a.Name]
 	if !ok {
 		return nil, provider.ErrNotFound
@@ -135,14 +137,15 @@ func (f *fakeHost) addRelease(t *testing.T, tag string, withSums bool, binName s
 	assetName := hostAsset(ver)
 	linux := "tool_" + ver + "_linux_amd64.tar.gz"
 	rel := provider.Release{Tag: tag, Published: time.Now().Add(-time.Duration(len(f.releases)) * -time.Hour)}
-	rel.Assets = append(rel.Assets, provider.Asset{Name: assetName, URL: "https://dl.example/" + assetName, Size: int64(len(arch))},
-		provider.Asset{Name: linux, URL: "https://dl.example/" + linux, Size: int64(len(arch))})
+	dl := "https://github.com/owner/tool/releases/download/" + tag + "/"
+	rel.Assets = append(rel.Assets, provider.Asset{Name: assetName, URL: dl + assetName, Size: int64(len(arch))},
+		provider.Asset{Name: linux, URL: dl + linux, Size: int64(len(arch))})
 	f.blobs[assetName], f.blobs[linux] = arch, arch
 	if withSums {
 		name := "tool_" + ver + "_checksums.txt"
 		content := fmt.Sprintf("%s  %s\n%s  %s\n", sum(arch), assetName, sum(arch), linux)
 		f.blobs[name] = []byte(content)
-		rel.Assets = append(rel.Assets, provider.Asset{Name: name, URL: "https://dl.example/" + name})
+		rel.Assets = append(rel.Assets, provider.Asset{Name: name, URL: dl + name})
 	}
 	f.releases = append([]provider.Release{rel}, f.releases...)
 	f.commits[tag] = strings.Repeat(string(rune('a'+len(f.releases))), 40)
@@ -612,6 +615,120 @@ func TestAnonymousSyncUsesNoReleaseLookups(t *testing.T) {
 	}
 	if got := run(t, binFile(e, "tool")); !strings.Contains(got, "1.0.0") {
 		t.Errorf("wrong content %q", got)
+	}
+}
+
+// lockedProject locks owner/tool and returns a function that rewrites the
+// current platform's lock entry before loading it, as a hostile commit might.
+func lockedProject(t *testing.T, e *Engine) func(func(*project.PlatformLock)) *project.Lock {
+	t.Helper()
+	dir := t.TempDir()
+	pf := &project.File{Tools: map[string]string{"owner/tool": "latest"}, Platforms: []string{hostKey}, Dir: dir}
+	lockPath := filepath.Join(dir, project.LockName)
+	if _, err := e.Lock(context.Background(), pf, lockPath, LockOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	return func(edit func(*project.PlatformLock)) *project.Lock {
+		lock, err := project.LoadLock(lockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, tl := range lock.Tools {
+			pl := tl.Platforms[hostKey]
+			edit(&pl)
+			tl.Platforms[hostKey] = pl
+			lock.Tools[k] = tl
+		}
+		return lock
+	}
+}
+
+func TestSyncRejectsMalformedLockChecksum(t *testing.T) {
+	f := newHost()
+	f.addRelease(t, "v1.0.0", true, "tool")
+	e := newTestEngine(t, f)
+	edit := lockedProject(t, e)
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rel, _ := filepath.Rel(filepath.Join(e.Paths.Cache, "downloads"), filepath.Dir(victim))
+	lock := edit(func(pl *project.PlatformLock) { pl.Checksum = "sha256:" + filepath.ToSlash(rel) })
+	f.opened = nil
+	sr := e.Sync(context.Background(), lock, nil, ExecOpts{})
+	if sr[0].Err == nil || !strings.Contains(sr[0].Err.Error(), "tuck.lock") {
+		t.Fatalf("want a tuck.lock error, got %v", sr[0].Err)
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("a hostile lockfile touched a file outside the cache: %v", err)
+	}
+	if len(f.opened) != 0 {
+		t.Errorf("nothing should be downloaded, got %v", f.opened)
+	}
+}
+
+func TestSyncDoesNotTrustForeignLockURL(t *testing.T) {
+	for _, u := range []string{
+		"https://evil.example/owner/tool/releases/download/v1.0.0/",
+		"https://github.com/other/tool/releases/download/v1.0.0/",
+		"https://github.com/owner/tool/releases/download/v1.0.0/../../../../x/",
+		"http://github.com/owner/tool/releases/download/v1.0.0/",
+		"https://user@github.com/owner/tool/releases/download/v1.0.0/",
+	} {
+		f := newHost()
+		f.addRelease(t, "v1.0.0", true, "tool")
+		e := newTestEngine(t, f)
+		lock := lockedProject(t, e)(func(pl *project.PlatformLock) { pl.URL = u + pl.Asset })
+		os.RemoveAll(filepath.Join(e.Paths.Cache, "downloads"))
+		// The fast path must be off, so the release API is required...
+		rels := f.releases
+		f.releases = nil
+		if sr := e.Sync(context.Background(), lock, nil, ExecOpts{}); sr[0].Err == nil {
+			t.Errorf("%s: sync used the lockfile URL without resolving the release", u)
+		}
+		// ...and with it, only the release's own URL is used.
+		f.releases, f.urls = rels, nil
+		if sr := e.Sync(context.Background(), lock, nil, ExecOpts{}); sr[0].Err != nil {
+			t.Fatalf("%s: %v", u, sr[0].Err)
+		}
+		for _, got := range f.urls {
+			if !strings.HasPrefix(got, "https://github.com/owner/tool/releases/download/v1.0.0/") {
+				t.Errorf("%s: downloaded from a lockfile-supplied URL %s", u, got)
+			}
+		}
+	}
+}
+
+func TestLockURLOwned(t *testing.T) {
+	tg := func(typ, base, path string) Target {
+		return Target{Host: config.Host{Type: typ, URL: base}, Repo: provider.Repo{Path: path}}
+	}
+	x := func(u string) *Expectation { return &Expectation{URL: u, Tag: "v1", Asset: "a.tgz"} }
+	cases := []struct {
+		t    Target
+		url  string
+		want bool
+	}{
+		{tg("github", "https://github.com", "o/r"), "https://github.com/o/r/releases/download/v1/a.tgz", true},
+		{tg("github", "https://github.com", "o/r"), "https://github.com/O/R/releases/download/v1/a.tgz", true},
+		{tg("github", "https://github.com", "o/r"), "https://github.com/o/r/releases/download/v1/b.tgz", false},
+		{tg("github", "https://github.com", "o/r"), "https://github.com/o/r/releases/download/v1/a.tgz?x=1", false},
+		{tg("github", "https://github.com", "o/r"), "https://github.com/o/r/releases/download/v1/a.tgz#f", false},
+		{tg("github", "https://github.com", "o/r"), "https://github.com.evil/o/r/releases/download/v1/a.tgz", false},
+		{tg("github", "https://github.com", "o/r"), "https://github.com:8443/o/r/releases/download/v1/a.tgz", false},
+		{tg("github", "https://ghe.corp", "o/r"), "https://ghe.corp/o/r/releases/download/v1/a.tgz", true},
+		{tg("gitea", "https://codeberg.org", "o/r"), "https://codeberg.org/o/r/releases/download/v1/a.tgz", true},
+		{tg("gitea", "https://codeberg.org", "o/r"), "https://codeberg.org/O/r/releases/download/v1/a.tgz", false},
+		{tg("gitlab", "https://gitlab.com", "g/s/r"), "https://gitlab.com/g/s/r/-/releases/v1/downloads/bin/a.tgz", true},
+		{tg("gitlab", "https://gl.corp/pre", "g/r"), "https://gl.corp/pre/g/r/-/releases/v1/downloads/a.tgz", true},
+		{tg("gitlab", "https://gl.corp/pre", "g/r"), "https://gl.corp/g/r/-/releases/v1/downloads/a.tgz", false},
+		{tg("gitlab", "https://gitlab.com", "g/r"), "https://gitlab.com/g/r/-/releases/v1/downloads/../../../../x/a.tgz", false},
+		{tg("gitlab", "https://gitlab.com", "g/r"), "https://storage.example/a.tgz", false},
+	}
+	for _, c := range cases {
+		if got := lockURLOwned(c.t, x(c.url)); got != c.want {
+			t.Errorf("lockURLOwned(%s, %s) = %v, want %v", c.t.Host.URL, c.url, got, c.want)
+		}
 	}
 }
 

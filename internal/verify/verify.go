@@ -177,6 +177,16 @@ func algoByLen(n int) Algo {
 	return ""
 }
 
+// ParseDigest parses "<algo>:<hex>" (as written in lockfiles), accepting
+// only sha256 or sha512 with a hex digest of exactly the right length.
+func ParseDigest(s string) (Checksum, error) {
+	i := strings.Index(s, ":")
+	if i < 0 {
+		return Checksum{}, fmt.Errorf("malformed checksum %q", s)
+	}
+	return build(Algo(strings.ToLower(s[:i])), s[i+1:])
+}
+
 func build(a Algo, h string) (Checksum, error) {
 	h = strings.ToLower(h)
 	if a != SHA256 && a != SHA512 {

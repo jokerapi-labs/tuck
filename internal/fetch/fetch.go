@@ -33,14 +33,27 @@ type Result struct {
 
 var safeName = regexp.MustCompile(`[^A-Za-z0-9._+-]`)
 
-// CachePath is where an artifact with a known SHA-256 is stored.
+var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// CachePath is where an artifact with a known SHA-256 is stored. Both parts
+// come from outside (release files, lockfiles), so the result always stays
+// inside the cache: the hash must be 64 lowercase hex digits (anything else
+// maps to a path that cannot exist), and the name is reduced to safe
+// characters and is never "." or "..".
 func CachePath(p config.Paths, sha256hex, assetName string) string {
-	return filepath.Join(p.Cache, "downloads", sha256hex, safeName.ReplaceAllString(filepath.Base(assetName), "_"))
+	if !sha256Re.MatchString(sha256hex) {
+		sha256hex = "invalid"
+	}
+	name := safeName.ReplaceAllString(filepath.Base(assetName), "_")
+	if strings.Trim(name, ".") == "" {
+		name = "asset"
+	}
+	return filepath.Join(p.Cache, "downloads", sha256hex, name)
 }
 
 // Lookup returns a cached artifact if present and its content still matches.
 func Lookup(p config.Paths, want verify.Checksum, assetName string) (string, bool) {
-	if want.Algo != verify.SHA256 {
+	if want.Algo != verify.SHA256 || !sha256Re.MatchString(want.Hex) {
 		return "", false
 	}
 	path := CachePath(p, want.Hex, assetName)

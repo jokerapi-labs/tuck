@@ -378,15 +378,15 @@ func (e *Engine) lockTarget(ctx context.Context, key string, t project.ToolLock)
 	return target, err
 }
 
+// parseChecksum reads a lockfile checksum. tuck.lock is shared, reviewable
+// input, so anything but a well-formed digest is rejected: the hex later
+// names a cache path.
 func parseChecksum(s string) (verify.Checksum, error) {
-	i := strings.Index(s, ":")
-	if i < 0 {
-		return verify.Checksum{}, fmt.Errorf("malformed checksum %q in tuck.lock", s)
+	c, err := verify.ParseDigest(s)
+	if err != nil {
+		return verify.Checksum{}, fmt.Errorf("tuck.lock: %w", err)
 	}
-	c := verify.Checksum{Algo: verify.Algo(s[:i]), Hex: strings.ToLower(s[i+1:]), Source: "lockfile"}
-	if _, err := verify.New(c.Algo); err != nil {
-		return c, err
-	}
+	c.Source = "lockfile"
 	return c, nil
 }
 

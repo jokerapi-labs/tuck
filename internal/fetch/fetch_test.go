@@ -113,3 +113,30 @@ func TestHumanBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestCachePathStaysInCache(t *testing.T) {
+	home := t.TempDir()
+	p := config.Paths{Cache: filepath.Join(home, "cache")}
+	root := filepath.Join(p.Cache, "downloads") + string(filepath.Separator)
+	for _, c := range []struct{ hex, name string }{
+		{"../../../etc", "passwd"}, {"..", ".."}, {hexSum("x"), "../../x"}, {"", ""}, {hexSum("x"), "..."},
+		{strings.ToUpper(hexSum("x")), "a"}, {hexSum("x") + "/..", "a"},
+	} {
+		got := CachePath(p, c.hex, c.name)
+		if !strings.HasPrefix(got, root) || strings.Count(got[len(root):], string(filepath.Separator)) != 1 {
+			t.Errorf("CachePath(%q, %q) = %q escapes %s", c.hex, c.name, got, root)
+		}
+	}
+	// A hostile checksum must never reach the cleanup in Lookup.
+	victim := filepath.Join(home, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rel, _ := filepath.Rel(filepath.Join(p.Cache, "downloads"), home)
+	if _, ok := Lookup(p, verify.Checksum{Algo: verify.SHA256, Hex: rel}, "victim"); ok {
+		t.Fatal("lookup accepted a hostile checksum")
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("victim file was touched: %v", err)
+	}
+}

@@ -100,3 +100,16 @@ func TestCheck(t *testing.T) {
 		t.Fatalf("want MismatchError, got %v", err)
 	}
 }
+
+func TestParseDigest(t *testing.T) {
+	good := strings.Repeat("ab", 32)
+	if c, err := ParseDigest("SHA256:" + good); err != nil || c.Algo != SHA256 || c.Hex != good {
+		t.Fatalf("ParseDigest = %+v, %v", c, err)
+	}
+	for _, s := range []string{"", good, "sha256:", "sha256:../../x", "sha256:" + good[:62], "sha256:" + good + "00",
+		"md5:" + good[:32], "sha256:" + strings.Repeat("zz", 32), "sha512:" + good} {
+		if _, err := ParseDigest(s); err == nil {
+			t.Errorf("ParseDigest(%q) accepted", s)
+		}
+	}
+}

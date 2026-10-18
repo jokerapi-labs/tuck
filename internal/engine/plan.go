@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"path"
 	"sort"
 	"strings"
 
@@ -101,7 +103,7 @@ func (e *Engine) BuildPlanFor(ctx context.Context, t Target, ref spec.Ref, o Pla
 		p.Platform = *o.Platform
 	}
 
-	if o.Expect != nil && o.Expect.URL != "" && !t.Authenticated {
+	if o.Expect != nil && o.Expect.URL != "" && !t.Authenticated && lockURLOwned(t, o.Expect) {
 		return e.expectedPlan(ctx, p, o)
 	}
 
@@ -161,6 +163,36 @@ func (e *Engine) finishPlan(ctx context.Context, p *Plan, o PlanOpts) (*Plan, er
 		return nil, err
 	}
 	return p, nil
+}
+
+// lockURLOwned reports whether a lockfile's download URL is the repository's
+// own release download for the locked tag and asset. Only then may sync
+// download from it without asking the host what the release contains;
+// otherwise an edited lockfile could fetch "the locked version" from
+// anywhere. (Any other URL falls back to full resolution, which uses the
+// release's real asset and still enforces the locked checksum.)
+func lockURLOwned(t Target, x *Expectation) bool {
+	u, err := url.Parse(x.URL)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || x.Tag == "" || x.Asset == "" {
+		return false
+	}
+	base, err := url.Parse(t.Host.URL)
+	if err != nil || !strings.EqualFold(u.Scheme, base.Scheme) || !strings.EqualFold(u.Host, base.Host) {
+		return false
+	}
+	if path.Clean(u.Path) != u.Path || strings.Contains(x.Asset, "/") {
+		return false
+	}
+	prefix := strings.TrimRight(base.Path, "/") + "/" + t.Repo.Path + "/"
+	switch t.Host.Type {
+	case "github": // paths are case-insensitive on GitHub
+		return strings.EqualFold(u.Path, prefix+"releases/download/"+x.Tag+"/"+x.Asset)
+	case "gitea":
+		return u.Path == prefix+"releases/download/"+x.Tag+"/"+x.Asset
+	case "gitlab": // direct asset links end in a path the publisher chose
+		return strings.HasPrefix(u.Path, prefix+"-/releases/"+x.Tag+"/downloads/")
+	}
+	return false
 }
 
 // expectedPlan builds a plan straight from a lockfile entry without listing
