@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,7 +146,15 @@ func newTestEngine(t *testing.T, f *fakeHost) *Engine {
 	e.Auth = &auth.Manager{Store: memStore{}, Env: func(string) string { return "" }}
 	e.Platform = platform.Platform{OS: "darwin", Arch: "arm64"}
 	e.NewProvider = func(config.Host, string) (provider.Provider, error) { return f, nil }
+	e.HTTP = &http.Client{Transport: noNetwork{}}
 	return e
+}
+
+// noNetwork fails every request so unit tests can never reach the internet.
+type noNetwork struct{}
+
+func (noNetwork) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("network disabled in tests: %s", r.URL.Host)
 }
 
 func newHost() *fakeHost {
@@ -479,7 +488,7 @@ func TestLockAndSyncRoundTrip(t *testing.T) {
 	if tl.Tag != "v1.0.0" || len(tl.Platforms) != 2 || !strings.HasPrefix(tl.Platforms["darwin-arm64"].Checksum, "sha256:") {
 		t.Fatalf("unexpected lock: %+v", tl)
 	}
-	if probs := CheckLock(pf, lock); len(probs) != 0 {
+	if probs := e.CheckLock(context.Background(), pf, lock); len(probs) != 0 {
 		t.Errorf("fresh lock should satisfy tuck.toml: %v", probs)
 	}
 
@@ -499,7 +508,7 @@ func TestLockAndSyncRoundTrip(t *testing.T) {
 
 	// Drift detection for --frozen.
 	pf.Tools["owner/tool"] = "v2.0.0"
-	if probs := CheckLock(pf, lock); len(probs) != 1 {
+	if probs := e.CheckLock(context.Background(), pf, lock); len(probs) != 1 {
 		t.Errorf("want 1 drift problem, got %v", probs)
 	}
 }
@@ -615,7 +624,7 @@ func TestTargetResolution(t *testing.T) {
 		{"https://git.corp.example/gl/team/tool", "work:team/tool", "git.corp.example/gl/team/tool"},
 	}
 	for _, c := range cases {
-		tg, err := e.ResolveTarget(mustSpec(t, c.in))
+		tg, err := e.ResolveTarget(context.Background(), mustSpec(t, c.in))
 		if err != nil {
 			t.Errorf("%s: %v", c.in, err)
 			continue
@@ -629,17 +638,17 @@ func TestTargetResolution(t *testing.T) {
 		if err != nil {
 			continue // rejected by the parser already
 		}
-		if _, err := e.ResolveTarget(sp); err == nil {
+		if _, err := e.ResolveTarget(context.Background(), sp); err == nil {
 			t.Errorf("%s should fail to resolve", bad)
 		}
 	}
 	// http hosts are refused unless explicitly trusted.
 	e.Cfg.Hosts["plain"] = config.Host{Type: "gitlab", URL: "http://git.internal"}
-	if _, err := e.ResolveTarget(mustSpec(t, "plain:a/b")); err == nil {
+	if _, err := e.ResolveTarget(context.Background(), mustSpec(t, "plain:a/b")); err == nil {
 		t.Error("http host must be refused without --insecure")
 	}
 	e.Cfg.Hosts["plain"] = config.Host{Type: "gitlab", URL: "http://git.internal", Insecure: true}
-	if _, err := e.ResolveTarget(mustSpec(t, "plain:a/b")); err != nil {
+	if _, err := e.ResolveTarget(context.Background(), mustSpec(t, "plain:a/b")); err != nil {
 		t.Errorf("trusted http host should resolve: %v", err)
 	}
 }

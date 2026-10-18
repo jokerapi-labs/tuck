@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jokerapi-labs/tuck/internal/config"
 	"github.com/jokerapi-labs/tuck/internal/fetch"
 	"github.com/jokerapi-labs/tuck/internal/spec"
 	"github.com/jokerapi-labs/tuck/internal/state"
@@ -59,13 +60,13 @@ func (e *Engine) CheckUpdates(ctx context.Context, names []string) ([]UpdateResu
 			out = append(out, r)
 			continue
 		}
-		s, err := spec.Parse(p.Spec)
+		t, err := e.PackageTarget(p)
 		if err != nil {
-			r.Status, r.Err = StatusError, fmt.Errorf("cannot re-resolve %q: %w", p.Spec, err)
+			r.Status, r.Err = StatusError, fmt.Errorf("cannot re-resolve %s: %w", p.Spec, err)
 			out = append(out, r)
 			continue
 		}
-		plan, err := e.BuildPlan(ctx, s, PlanOpts{AssetGlob: p.AssetGlob, Bins: p.WantBins, AllowUnverified: p.Current.Trust == state.T0, SkipRepoID: true})
+		plan, err := e.BuildPlanFor(ctx, t, spec.Ref{Kind: spec.RefLatest}, PlanOpts{AssetGlob: p.AssetGlob, Bins: p.WantBins, AllowUnverified: p.Current.Trust == state.T0, SkipRepoID: true})
 		if err != nil {
 			r.Status, r.Err = StatusError, err
 			out = append(out, r)
@@ -226,7 +227,7 @@ func (e *Engine) Doctor(ctx context.Context, offline bool) []Check {
 	if !offline {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/rate_limit", nil)
 		req.Header.Set("User-Agent", UserAgent())
-		if tok, _ := e.Auth.Token("https://github.com", "github"); tok != "" {
+		if tok, _ := e.Auth.Token(e.credRef("gh", config.Host{URL: "https://github.com"})); tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
 		resp, err := e.HTTP.Do(req)

@@ -60,8 +60,8 @@ func TestHostRoundTripAndPermissions(t *testing.T) {
 	if _, ok := c2.Lookup("gh"); !ok {
 		t.Error("builtin gh missing")
 	}
-	if h, ok := c2.FindByURL("GitLab.Company.com"); !ok || h.Type != "gitlab" {
-		t.Errorf("FindByURL: %+v %v", h, ok)
+	if e, rest, ok := c2.UserScope().ByURL("gitlab.company.com", "team/tool", ""); !ok || e.Host.Type != "gitlab" || rest != "team/tool" {
+		t.Errorf("ByURL: %+v %q %v", e, rest, ok)
 	}
 	// Config must never hold secrets.
 	b, _ := os.ReadFile(p.Config)
@@ -114,7 +114,7 @@ func TestRemoveHost(t *testing.T) {
 func TestLoadCorruptConfig(t *testing.T) {
 	p := testPaths(t)
 	os.WriteFile(p.Config, []byte("{not json"), 0o600)
-	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "not valid") {
 		t.Errorf("%v", err)
 	}
 }

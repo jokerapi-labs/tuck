@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"text/tabwriter"
+	"unicode/utf8"
 )
 
 // ErrNeedsConfirmation is returned when a prompt is needed but stdin is not a
@@ -69,6 +70,63 @@ func Redact(s string) string {
 	return s
 }
 
+// Only the styling Tuck itself emits survives Clean.
+var (
+	ownSGR = regexp.MustCompile(`^\x1b\[(0|1|2|31|32|33)m`)
+	escSeq = regexp.MustCompile(`^\x1b(\[[0-?]*[ -/]*[@-~]?|\][^\x07\x1b]*(\x07|\x1b\\)?|[ -/]*[0-~]?)`)
+)
+
+// Clean makes text from untrusted sources (release names, asset names,
+// descriptions, server error messages) safe for a terminal: it removes
+// escape sequences other than Tuck's own colors, control characters other
+// than newline and tab (including carriage returns that could overwrite a
+// line), C1 controls, Unicode bidirectional overrides that can make text
+// read differently than it is, and invalid UTF-8.
+func Clean(s string) string {
+	if isPlain(s) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b {
+			if m := ownSGR.FindString(s[i:]); m != "" {
+				b.WriteString(m)
+				i += len(m)
+				continue
+			}
+			m := escSeq.FindString(s[i:])
+			if m == "" {
+				m = s[i : i+1]
+			}
+			i += len(m)
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		switch {
+		case r == utf8.RuneError && size <= 1:
+			b.WriteRune('\uFFFD')
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+		case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x200e, r == 0x200f, r == 0x061c:
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func isPlain(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 && c != '\n' && c != '\t' || c >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // Logf prints verbose diagnostics to stderr, redacted.
 func (p *Printer) Logf(format string, a ...any) {
 	if !p.Verbose {
@@ -76,7 +134,7 @@ func (p *Printer) Logf(format string, a ...any) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	fmt.Fprintln(p.Err, p.dim("· "+Redact(fmt.Sprintf(format, a...))))
+	fmt.Fprintln(p.Err, p.dim("· "+Clean(Redact(fmt.Sprintf(format, a...)))))
 }
 
 // Infof prints a status line to stderr unless quiet.
@@ -84,17 +142,17 @@ func (p *Printer) Infof(format string, a ...any) {
 	if p.Quiet {
 		return
 	}
-	fmt.Fprintln(p.Err, fmt.Sprintf(format, a...))
+	fmt.Fprintln(p.Err, Clean(fmt.Sprintf(format, a...)))
 }
 
 // Warnf prints a warning to stderr.
 func (p *Printer) Warnf(format string, a ...any) {
-	fmt.Fprintln(p.Err, p.paint("33", "warning:")+" "+fmt.Sprintf(format, a...))
+	fmt.Fprintln(p.Err, p.paint("33", "warning:")+" "+Clean(Redact(fmt.Sprintf(format, a...))))
 }
 
 // Errorf prints an error to stderr (redacted).
 func (p *Printer) Errorf(msg string) {
-	fmt.Fprintln(p.Err, p.paint("31", "error:")+" "+Redact(msg))
+	fmt.Fprintln(p.Err, p.paint("31", "error:")+" "+Clean(Redact(msg)))
 }
 
 // Successf prints a success line to stderr.
@@ -102,14 +160,21 @@ func (p *Printer) Successf(format string, a ...any) {
 	if p.Quiet {
 		return
 	}
-	fmt.Fprintln(p.Err, p.paint("32", "✓")+" "+fmt.Sprintf(format, a...))
+	fmt.Fprintln(p.Err, p.paint("32", "✓")+" "+Clean(fmt.Sprintf(format, a...)))
 }
 
 // Printf writes primary output to stdout.
-func (p *Printer) Printf(format string, a ...any) { fmt.Fprintf(p.Out, format, a...) }
+func (p *Printer) Printf(format string, a ...any) {
+	fmt.Fprint(p.Out, Clean(fmt.Sprintf(format, a...)))
+}
+
+// Eprintf writes cleaned text to stderr (for plans and prompts).
+func (p *Printer) Eprintf(format string, a ...any) {
+	fmt.Fprint(p.Err, Clean(fmt.Sprintf(format, a...)))
+}
 
 // Println writes primary output to stdout.
-func (p *Printer) Println(a ...any) { fmt.Fprintln(p.Out, a...) }
+func (p *Printer) Println(a ...any) { fmt.Fprint(p.Out, Clean(fmt.Sprintln(a...))) }
 
 // PrintJSON writes v as indented JSON to stdout.
 func (p *Printer) PrintJSON(v any) error {
@@ -125,9 +190,23 @@ func (p *Printer) Table(header []string, rows [][]string) {
 		fmt.Fprintln(tw, p.bold(strings.Join(header, "\t")))
 	}
 	for _, r := range rows {
-		fmt.Fprintln(tw, strings.Join(r, "\t"))
+		cells := make([]string, len(r))
+		for i, c := range r {
+			cells[i] = strings.NewReplacer("\t", " ", "\n", " ").Replace(Clean(c))
+		}
+		fmt.Fprintln(tw, strings.Join(cells, "\t"))
 	}
 	tw.Flush()
+}
+
+// Interactive reports whether prompts can be shown (stdin is a terminal and
+// --yes was not given).
+func (p *Printer) Interactive() bool {
+	if p.Yes {
+		return false
+	}
+	f, ok := p.In.(*os.File)
+	return ok && IsTTY(f)
 }
 
 // Confirm asks a yes/no question. --yes answers yes; a non-interactive stdin
@@ -140,7 +219,7 @@ func (p *Printer) Confirm(question string) (bool, error) {
 	if !ok || !IsTTY(f) {
 		return false, ErrNeedsConfirmation
 	}
-	fmt.Fprintf(p.Err, "%s [y/N] ", question)
+	fmt.Fprintf(p.Err, "%s [y/N] ", Clean(question))
 	line, err := bufio.NewReader(p.In).ReadString('\n')
 	if err != nil && line == "" {
 		return false, nil
@@ -156,6 +235,7 @@ func (p *Printer) Progress(label string) func(done, total int64) {
 	if p.Quiet || p.JSON || !ok || !IsTTY(f) {
 		return nil
 	}
+	label = Clean(label)
 	var last int64
 	return func(done, total int64) {
 		if done-last < 64<<10 && done != total {

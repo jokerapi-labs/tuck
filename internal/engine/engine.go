@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -17,10 +16,10 @@ import (
 	"github.com/jokerapi-labs/tuck/internal/config"
 	"github.com/jokerapi-labs/tuck/internal/platform"
 	"github.com/jokerapi-labs/tuck/internal/provider"
+	"github.com/jokerapi-labs/tuck/internal/provider/gitea"
 	"github.com/jokerapi-labs/tuck/internal/provider/github"
 	"github.com/jokerapi-labs/tuck/internal/provider/gitlab"
 	"github.com/jokerapi-labs/tuck/internal/spec"
-	"github.com/jokerapi-labs/tuck/internal/state"
 	"github.com/jokerapi-labs/tuck/internal/version"
 )
 
@@ -34,6 +33,11 @@ type Engine struct {
 	Auth     *auth.Manager
 	Platform platform.Platform
 	HTTP     *http.Client
+	// Scope is the set of hosts specs resolve against (user or project).
+	Scope *config.Scope
+	// Override, when set, replaces the default host for bare owner/repo
+	// specs in this command (from --host).
+	Override *HostOverride
 	// NewProvider can be replaced in tests.
 	NewProvider func(h config.Host, token string) (provider.Provider, error)
 	// Log receives verbose diagnostics (already safe to print).
@@ -42,7 +46,7 @@ type Engine struct {
 
 // New builds an Engine with real providers and a hardened HTTP client.
 func New(paths config.Paths, cfg *config.Config) *Engine {
-	e := &Engine{Paths: paths, Cfg: cfg, Auth: auth.New(), Platform: platform.Current(), Log: func(string, ...any) {}}
+	e := &Engine{Paths: paths, Cfg: cfg, Scope: cfg.UserScope(), Auth: auth.New(), Platform: platform.Current(), Log: func(string, ...any) {}}
 	e.HTTP = NewHTTPClient()
 	e.NewProvider = e.defaultProvider
 	return e
@@ -70,107 +74,10 @@ func (e *Engine) defaultProvider(h config.Host, token string) (provider.Provider
 		return github.New(h.URL, token, UserAgent(), e.HTTP)
 	case "gitlab":
 		return gitlab.New(h.URL, token, UserAgent(), e.HTTP)
+	case "gitea":
+		return gitea.New(h.URL, token, UserAgent(), e.HTTP)
 	}
 	return nil, fmt.Errorf("unsupported host type %q", h.Type)
-}
-
-// Target is a spec resolved to a provider and repository.
-type Target struct {
-	Spec     spec.Spec
-	Host     config.Host
-	Alias    string // host alias or builtin prefix, if known
-	Provider provider.Provider
-	Repo     provider.Repo
-	Key      string // canonical identity
-	Label    string // display form without ref, e.g. gh:sharkdp/bat
-	// Authenticated is true when a token is configured for the host.
-	Authenticated bool
-}
-
-// RepoName is the last path segment.
-func (t Target) RepoName() string { return t.Repo.Path[strings.LastIndex(t.Repo.Path, "/")+1:] }
-
-// ResolveTarget maps a parsed spec onto a configured host.
-func (e *Engine) ResolveTarget(s spec.Spec) (Target, error) {
-	t := Target{Spec: s}
-	var path string
-	switch s.Kind {
-	case spec.KindShort:
-		t.Alias = e.Cfg.Default()
-		h, ok := e.Cfg.Lookup(t.Alias)
-		if !ok {
-			return t, fmt.Errorf("default host %q is not configured; run `tuck host list`", t.Alias)
-		}
-		t.Host, path = h, strings.Join(s.Path, "/")
-	case spec.KindPrefixed:
-		h, ok := e.Cfg.Lookup(s.Host)
-		if !ok {
-			return t, fmt.Errorf("unknown host %q; add it with `tuck host add %s <url> --type github|gitlab`", s.Host, s.Host)
-		}
-		t.Alias, t.Host, path = s.Host, h, strings.Join(s.Path, "/")
-	case spec.KindURL:
-		host, p, err := e.hostForURL(s)
-		if err != nil {
-			return t, err
-		}
-		t.Host, path = host, p
-		for _, a := range e.Cfg.Aliases() {
-			if a.Host.URL == host.URL {
-				t.Alias = a.Name
-				break
-			}
-		}
-	}
-	u, err := url.Parse(t.Host.URL)
-	if err != nil {
-		return t, fmt.Errorf("host URL %q is invalid", t.Host.URL)
-	}
-	if u.Scheme != "https" && !t.Host.Insecure {
-		return t, fmt.Errorf("host %s is not https; Tuck refuses insecure hosts unless added with --insecure", t.Host.URL)
-	}
-	if t.Host.Type == "github" && strings.Count(path, "/") != 1 {
-		return t, fmt.Errorf("GitHub repositories are owner/repo; got %q", path)
-	}
-	token, _ := e.Auth.Token(t.Host.URL, t.Host.Type)
-	t.Authenticated = token != ""
-	t.Provider, err = e.NewProvider(t.Host, token)
-	if err != nil {
-		return t, err
-	}
-	t.Repo = provider.Repo{Host: t.Host.URL, Path: path}
-	t.Key = state.Key(t.Host.URL, t.Host.Type, path)
-	if t.Alias != "" {
-		t.Label = t.Alias + ":" + path
-	} else {
-		t.Label = t.Host.URL + "/" + path
-	}
-	return t, nil
-}
-
-// hostForURL finds the configured host for a URL spec and strips any URL path
-// prefix configured for it.
-func (e *Engine) hostForURL(s spec.Spec) (config.Host, string, error) {
-	raw := s.URL
-	if !strings.Contains(raw, "://") { // scp-like git@host:path
-		at := strings.Index(raw, "@")
-		colon := strings.Index(raw, ":")
-		raw = "https://" + raw[at+1:colon] + "/" + raw[colon+1:]
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return config.Host{}, "", fmt.Errorf("invalid URL %q", s.URL)
-	}
-	h, ok := e.Cfg.FindByURL(u.Host)
-	if !ok {
-		return config.Host{}, "", fmt.Errorf("unknown host %q; register it first:\n  tuck host add <alias> %s://%s --type github|gitlab\nthen install with <alias>:%s",
-			u.Host, "https", u.Host, strings.Join(s.Path, "/"))
-	}
-	path := strings.Join(s.Path, "/")
-	hu, _ := url.Parse(h.URL)
-	if prefix := strings.Trim(hu.Path, "/"); prefix != "" {
-		path = strings.TrimPrefix(path, prefix+"/")
-	}
-	return h, path, nil
 }
 
 // Resolved is a release pinned to an exact tag and commit.

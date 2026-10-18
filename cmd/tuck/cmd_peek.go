@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -9,6 +8,7 @@ import (
 
 	"github.com/jokerapi-labs/tuck/internal/engine"
 	"github.com/jokerapi-labs/tuck/internal/fetch"
+	"github.com/jokerapi-labs/tuck/internal/provider"
 	"github.com/jokerapi-labs/tuck/internal/spec"
 	"github.com/jokerapi-labs/tuck/internal/state"
 )
@@ -33,6 +33,7 @@ type peekJSON struct {
 
 func (a *app) cmdPeek() *cobra.Command {
 	var asset string
+	var hf hostFlags
 	cmd := &cobra.Command{
 		Use:     "peek <package>",
 		Aliases: []string{"info"},
@@ -42,9 +43,12 @@ func (a *app) cmdPeek() *cobra.Command {
 			if err := a.init(); err != nil {
 				return err
 			}
-			s, err := spec.Parse(args[0])
+			if err := hf.apply(a); err != nil {
+				return err
+			}
+			s, err := a.parseSpec(args[0])
 			if err != nil {
-				return usagef("%v", err)
+				return err
 			}
 			ctx := cmd.Context()
 			plan, err := a.eng.BuildPlan(ctx, s, engine.PlanOpts{AssetGlob: asset, AllowUnverified: true})
@@ -117,17 +121,91 @@ func (a *app) cmdPeek() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&asset, "asset", "", "show the result of choosing this asset glob")
+	hf.register(cmd)
 	return cmd
 }
 
-func (a *app) cmdAround() *cobra.Command {
-	return &cobra.Command{
-		Use:     "around <query>",
-		Aliases: []string{"search"},
-		Short:   "Search the catalog (not available yet)",
-		Args:    cobra.MinimumNArgs(1),
+func (a *app) cmdSearch() *cobra.Command {
+	var hf hostFlags
+	var limit int
+	cmd := &cobra.Command{
+		Use:     "search <query>",
+		Aliases: []string{"around"},
+		Short:   "Search a host for repositories to install",
+		Long: `Search the default host (or --host) for repositories by name and description,
+most starred first. Tuck has no central registry: any repository with release
+artifacts can be installed, and this is a convenient way to find its owner/repo.`,
+		Example: `  tuck search ripgrep
+  tuck search kubectl plugin --host gl`,
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return errors.New("search needs the Tuck catalog, which does not exist yet. Install directly with `tuck in owner/repo`")
+			if err := a.init(); err != nil {
+				return err
+			}
+			if err := hf.apply(a); err != nil {
+				return err
+			}
+			q := strings.Join(args, " ")
+			// Resolve the host through a placeholder bare spec so --host,
+			// TUCK_DEFAULT_HOST and the configured default all apply.
+			t, err := a.eng.ResolveTarget(cmd.Context(), spec.Spec{Kind: spec.KindShort, Path: []string{"search", "search"}})
+			if err != nil {
+				return err
+			}
+			sr, ok := t.Provider.(provider.Searcher)
+			if !ok {
+				return fmt.Errorf("%s does not support search", t.Host.URL)
+			}
+			if limit < 1 || limit > 50 {
+				return usagef("--limit must be between 1 and 50")
+			}
+			res, err := sr.Search(cmd.Context(), q, limit)
+			if err != nil {
+				return err
+			}
+			prefix := ""
+			if t.Alias != "" {
+				if def, _ := a.eng.Scope.Default(); t.Alias != def || a.eng.Override != nil {
+					prefix = t.Alias + ":"
+				}
+			} else {
+				prefix = t.Host.URL + "/"
+			}
+			type row struct {
+				Package     string `json:"package"`
+				Stars       int    `json:"stars"`
+				Description string `json:"description,omitempty"`
+				Archived    bool   `json:"archived,omitempty"`
+			}
+			var rows []row
+			var trs [][]string
+			for _, r := range res {
+				desc := r.Description
+				if len([]rune(desc)) > 70 {
+					desc = string([]rune(desc)[:69]) + "…"
+				}
+				if r.Archived {
+					desc = "(archived) " + desc
+				}
+				rows = append(rows, row{prefix + r.Path, r.Stars, r.Description, r.Archived})
+				trs = append(trs, []string{prefix + r.Path, fmt.Sprintf("★ %d", r.Stars), desc})
+			}
+			if a.p.JSON {
+				if rows == nil {
+					rows = []row{}
+				}
+				return a.p.PrintJSON(rows)
+			}
+			if len(rows) == 0 {
+				a.p.Infof("no repositories match %q on %s", q, t.Host.URL)
+				return nil
+			}
+			a.p.Table([]string{"PACKAGE", "STARS", "DESCRIPTION"}, trs)
+			a.p.Infof("\ninstall with: tuck in %s   (preview first with tuck peek)", rows[0].Package)
+			return nil
 		},
 	}
+	cmd.Flags().IntVar(&limit, "limit", 10, "number of results")
+	hf.register(cmd)
+	return cmd
 }

@@ -38,15 +38,19 @@ type Install struct {
 type Bin struct {
 	Name string `json:"name"` // link name in bin/
 	Path string `json:"path"` // path inside StoreDir
+	// SHA256 of the executable as installed, so `tuck audit` can detect
+	// later modification.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // Package is an installed package and its history.
 type Package struct {
-	Key     string `json:"key"`     // canonical identity, e.g. github.com/sharkdp/bat
-	Spec    string `json:"spec"`    // how the user refers to it, e.g. gh:sharkdp/bat
-	HostURL string `json:"hostUrl"` // web base URL
-	Type    string `json:"type"`    // provider type
-	Path    string `json:"path"`    // owner/repo
+	Key     string `json:"key"`             // canonical identity, e.g. github.com/sharkdp/bat
+	Spec    string `json:"spec"`            // how the user refers to it, e.g. gh:sharkdp/bat
+	Alias   string `json:"alias,omitempty"` // host alias used for credentials; empty for one-off hosts
+	HostURL string `json:"hostUrl"`         // web base URL
+	Type    string `json:"type"`            // provider type
+	Path    string `json:"path"`            // owner/repo
 	RepoID  string `json:"repoId,omitempty"`
 	Pinned  string `json:"pinned,omitempty"` // tag the user pinned to
 	// Options remembered so upgrades behave like the original install.

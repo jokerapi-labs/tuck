@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,14 +18,15 @@ func (a *app) pathHint() {
 		return
 	}
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-		if d == a.paths.Bin {
+		if sameDir(d, a.paths.Bin) {
 			return
 		}
 	}
-	a.p.Warnf("%s is not on your PATH. Add it:\n  export PATH=\"%s:$PATH\"", a.paths.Bin, a.paths.Bin)
+	a.p.Warnf("%s is not on your PATH yet. Run `tuck setup` to add it, or add it yourself:\n  %s", a.paths.Bin, pathLine(a.paths.Bin))
 }
 
 func (a *app) cmdIn() *cobra.Command {
+	var hf hostFlags
 	var (
 		asset           string
 		bins            []string
@@ -47,8 +47,10 @@ artifacts:
   tuck in gl:group/sub/tool           GitLab (subgroups allowed)
   tuck in work:team/tool              a host alias from 'tuck host add'
   tuck in https://git.example.com/team/tool.git
+  tuck in team/tool --host https://git.example.com   a host just this once
 
-Tuck shows the source, resolved commit, asset and checksum before installing.`,
+Tuck shows the source, resolved commit, asset and checksum before installing.
+Private repositories need a token: see 'tuck auth --help'.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 1 && (asset != "" || len(bins) > 0) {
@@ -57,11 +59,14 @@ Tuck shows the source, resolved commit, asset and checksum before installing.`,
 			if err := a.init(); err != nil {
 				return err
 			}
+			if err := hf.apply(a); err != nil {
+				return err
+			}
 			var first error
 			for _, arg := range args {
-				s, err := spec.Parse(arg)
+				s, err := a.parseSpec(arg)
 				if err != nil {
-					return usagef("%v", err)
+					return err
 				}
 				if err := a.installOne(cmd, s, engine.PlanOpts{AssetGlob: asset, Bins: bins, AllowUnverified: allowUnverified}, force, dryRun, pin); err != nil {
 					if first == nil {
@@ -85,7 +90,68 @@ Tuck shows the source, resolved commit, asset and checksum before installing.`,
 	f.BoolVar(&force, "force", false, "reinstall, take over a bin name, or accept a changed repository ID")
 	f.BoolVar(&dryRun, "dry-run", false, "show the plan without installing")
 	f.BoolVar(&pin, "pin", false, "pin to this exact version so `tuck up` leaves it alone")
+	hf.register(cmd)
 	return cmd
+}
+
+// parseSpec parses a package spec and turns common mistakes into guidance.
+func (a *app) parseSpec(arg string) (spec.Spec, error) {
+	s, err := spec.Parse(arg)
+	if err == nil {
+		return s, nil
+	}
+	name := strings.SplitN(arg, "@", 2)[0]
+	if !strings.ContainsAny(name, "/:") && name != "" {
+		if st, lerr := state.Load(a.paths); lerr == nil {
+			if p, ferr := st.Find(name); ferr == nil {
+				return s, usagef("%s is already installed as %s; upgrade it with `tuck up %s`", name, p.Spec, name)
+			}
+		}
+		return s, usagef("%q is not a package spec: Tuck installs from owner/repo (there is no central registry).\nFind it with:  tuck search %s", arg, name)
+	}
+	return s, usagef("%v", err)
+}
+
+// shadowWarnings reports executables with the same name elsewhere on PATH,
+// both ones the new link hides and ones that hide it.
+func (a *app) shadowWarnings(names []string) {
+	if a.p.JSON || a.p.Quiet {
+		return
+	}
+	dirs := filepath.SplitList(os.Getenv("PATH"))
+	ours := -1
+	for i, d := range dirs {
+		if sameDir(d, a.paths.Bin) {
+			ours = i
+			break
+		}
+	}
+	for _, n := range names {
+		for i, d := range dirs {
+			if i == ours || sameDir(d, a.paths.Bin) {
+				continue
+			}
+			p := filepath.Join(d, n)
+			if fi, err := os.Stat(p); err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 && !isWindows() {
+				continue
+			}
+			if ours >= 0 && i > ours {
+				a.p.Warnf("%s now takes precedence over %s", n, p)
+			} else if ours >= 0 {
+				a.p.Warnf("%s comes earlier on PATH, so it runs instead of Tuck's %s", p, n)
+			}
+			break
+		}
+	}
+}
+
+func sameDir(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
 }
 
 type installJSON struct {
@@ -102,8 +168,16 @@ type installJSON struct {
 }
 
 func (a *app) installOne(cmd *cobra.Command, s spec.Spec, po engine.PlanOpts, force, dryRun, pin bool) error {
+	t, err := a.eng.ResolveTarget(cmd.Context(), s)
+	if err != nil {
+		return err
+	}
+	return a.installTarget(cmd, t, s.Ref, po, force, dryRun, pin)
+}
+
+func (a *app) installTarget(cmd *cobra.Command, t engine.Target, ref spec.Ref, po engine.PlanOpts, force, dryRun, pin bool) error {
 	ctx := cmd.Context()
-	plan, err := a.eng.BuildPlan(ctx, s, po)
+	plan, err := a.eng.BuildPlanFor(ctx, t, ref, po)
 	if err != nil {
 		return err
 	}
@@ -162,6 +236,7 @@ func (a *app) installOne(cmd *cobra.Command, s spec.Spec, po engine.PlanOpts, fo
 		return a.p.PrintJSON(out)
 	}
 	a.p.Successf("installed %s %s → %s", plan.Target.Label, plan.Tag, joinBins(names))
+	a.shadowWarnings(names)
 	if plan.Manifest != nil && plan.Manifest.Notes != "" {
 		a.p.Infof("%s", plan.Manifest.Notes) // displayed, never executed
 	}
@@ -171,11 +246,12 @@ func (a *app) installOne(cmd *cobra.Command, s spec.Spec, po engine.PlanOpts, fo
 
 func (a *app) cmdOut() *cobra.Command {
 	return &cobra.Command{
-		Use:     "out <package>...",
-		Aliases: []string{"uninstall", "remove", "rm"},
-		Short:   "Uninstall packages managed by Tuck",
-		Long:    "Remove a package's executables and files from Tuck's managed directory. This only affects this machine; it never touches the remote repository.",
-		Args:    cobra.MinimumNArgs(1),
+		Use:               "out <package>...",
+		ValidArgsFunction: completeInstalled,
+		Aliases:           []string{"uninstall", "remove", "rm"},
+		Short:             "Uninstall packages managed by Tuck",
+		Long:              "Remove a package's executables and files from Tuck's managed directory. This only affects this machine; it never touches the remote repository.",
+		Args:              cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
@@ -234,10 +310,11 @@ type updateJSON struct {
 func (a *app) cmdUp() *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
-		Use:     "up [package]...",
-		Aliases: []string{"upgrade"},
-		Short:   "Upgrade installed packages",
-		Long:    "Upgrade the named packages, or all of them, to the newest release. Shows the planned changes first. Pinned packages are skipped.",
+		Use:               "up [package]...",
+		ValidArgsFunction: completeInstalled,
+		Aliases:           []string{"upgrade"},
+		Short:             "Upgrade installed packages",
+		Long:              "Upgrade the named packages, or all of them, to the newest release. Shows the planned changes first. Pinned packages are skipped.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
@@ -398,10 +475,11 @@ func (a *app) cmdList() *cobra.Command {
 
 func (a *app) cmdPin() *cobra.Command {
 	return &cobra.Command{
-		Use:   "pin <package> [version]",
-		Short: "Pin a package so `tuck up` leaves it alone",
-		Long:  "Pin an installed package at its current version, or install and pin a specific version.",
-		Args:  cobra.RangeArgs(1, 2),
+		Use:               "pin <package> [version]",
+		ValidArgsFunction: completeInstalled,
+		Short:             "Pin a package so `tuck up` leaves it alone",
+		Long:              "Pin an installed package at its current version, or install and pin a specific version.",
+		Args:              cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
@@ -415,11 +493,15 @@ func (a *app) cmdPin() *cobra.Command {
 				return err
 			}
 			if len(args) == 2 && args[1] != pkg.Current.Tag && strings.TrimPrefix(args[1], "v") != strings.TrimPrefix(pkg.Current.Tag, "v") {
-				s, err := spec.Parse(pkg.Spec + "@" + args[1])
+				ref, err := spec.Parse("x/y@" + args[1])
 				if err != nil {
-					return usagef("%v", err)
+					return usagef("invalid version %q", args[1])
 				}
-				return a.installOne(cmd, s, engine.PlanOpts{AssetGlob: pkg.AssetGlob, Bins: pkg.WantBins, AllowUnverified: pkg.Current.Trust == state.T0}, true, false, true)
+				t, err := a.eng.PackageTarget(pkg)
+				if err != nil {
+					return err
+				}
+				return a.installTarget(cmd, t, ref.Ref, engine.PlanOpts{AssetGlob: pkg.AssetGlob, Bins: pkg.WantBins, AllowUnverified: pkg.Current.Trust == state.T0}, true, false, true)
 			}
 			pkg, err = a.eng.SetPin(args[0], pkg.Current.Tag)
 			if err != nil {
@@ -433,9 +515,10 @@ func (a *app) cmdPin() *cobra.Command {
 
 func (a *app) cmdUnpin() *cobra.Command {
 	return &cobra.Command{
-		Use:   "unpin <package>",
-		Short: "Remove a version pin",
-		Args:  cobra.ExactArgs(1),
+		Use:               "unpin <package>",
+		ValidArgsFunction: completeInstalled,
+		Short:             "Remove a version pin",
+		Args:              cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
@@ -452,10 +535,11 @@ func (a *app) cmdUnpin() *cobra.Command {
 
 func (a *app) cmdRollback() *cobra.Command {
 	return &cobra.Command{
-		Use:   "rollback <package>",
-		Short: "Switch back to the previously installed version",
-		Long:  "Switch to the previous version still kept in the store and pin it, so the next `tuck up` does not undo the rollback. Run `tuck unpin` to resume upgrades.",
-		Args:  cobra.ExactArgs(1),
+		Use:               "rollback <package>",
+		ValidArgsFunction: completeInstalled,
+		Short:             "Switch back to the previously installed version",
+		Long:              "Switch to the previous version still kept in the store and pin it, so the next `tuck up` does not undo the rollback. Run `tuck unpin` to resume upgrades.",
+		Args:              cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
@@ -469,5 +553,3 @@ func (a *app) cmdRollback() *cobra.Command {
 		},
 	}
 }
-
-var _ = errors.New

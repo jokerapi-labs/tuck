@@ -115,7 +115,7 @@ func (e *Engine) Execute(ctx context.Context, plan *Plan, o ExecOpts) (*state.Pa
 		}
 	}
 	pkg := state.Package{
-		Key: t.Key, Spec: t.Label, HostURL: t.Host.URL, Type: t.Host.Type, Path: t.Repo.Path,
+		Key: t.Key, Spec: t.Label, Alias: t.Alias, HostURL: t.Host.URL, Type: t.Host.Type, Path: t.Repo.Path,
 		RepoID: plan.RepoID, Current: inst, AssetGlob: plan.AssetGlob, WantBins: plan.Bins,
 	}
 	if hasExisting {
@@ -192,7 +192,7 @@ func (e *Engine) obtain(ctx context.Context, plan *Plan, o ExecOpts) (path, sha 
 			return p, plan.Checksum.Hex, nil
 		}
 	}
-	rc, err := plan.Target.Provider.Open(ctx, plan.Target.Repo, plan.Asset)
+	rc, err := e.open(ctx, plan.Target, plan.Asset)
 	if err != nil {
 		return "", "", wrapAccess(err, plan.Target)
 	}

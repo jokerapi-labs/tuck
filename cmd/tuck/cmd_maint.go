@@ -230,7 +230,9 @@ func (a *app) cmdSelfUpdate() *cobra.Command {
 			case strings.HasPrefix(exe, a.paths.Store+string(filepath.Separator)):
 				return errors.New("this tuck is managed by Tuck itself; run `tuck up jokerapi-labs/tuck`")
 			}
-			s, _ := spec.Parse("jokerapi-labs/tuck")
+			// Always github.com, whatever the user's default host is: a bare
+			// spec on another host could be anyone's repository.
+			s, _ := spec.Parse("gh:jokerapi-labs/tuck")
 			plan, err := a.eng.BuildPlan(cmd.Context(), s, engine.PlanOpts{})
 			if err != nil {
 				return err

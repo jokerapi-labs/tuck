@@ -11,6 +11,10 @@ import (
 	"github.com/jokerapi-labs/tuck/internal/ui"
 )
 
+// testEngineHook lets in-process tests swap the HTTP client and keychain.
+// It is only ever set from _test.go files.
+var testEngineHook func(*engine.Engine)
+
 // app carries state shared by commands.
 type app struct {
 	p     *ui.Printer
@@ -37,6 +41,9 @@ func (a *app) init() error {
 	a.paths, a.cfg = paths, cfg
 	a.eng = engine.New(paths, cfg)
 	a.eng.Log = a.p.Logf
+	if testEngineHook != nil {
+		testEngineHook(a.eng)
+	}
 	a.ready = true
 	return nil
 }
@@ -83,7 +90,7 @@ your PATH:  export PATH="$HOME/.tuck/bin:$PATH"`,
 		a.cmdHost(), a.cmdAuth(),
 		a.cmdTidy(), a.cmdCache(), a.cmdDoctor(),
 		a.cmdValidate(), a.cmdInit(),
-		a.cmdAround(), a.cmdSelfUpdate(), a.cmdVersion(),
+		a.cmdSearch(), a.cmdSelfUpdate(), a.cmdVersion(),
 	)
 	return root
 }

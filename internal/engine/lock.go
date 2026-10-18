@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jokerapi-labs/tuck/internal/config"
 	"github.com/jokerapi-labs/tuck/internal/fetch"
 	"github.com/jokerapi-labs/tuck/internal/platform"
 	"github.com/jokerapi-labs/tuck/internal/project"
@@ -101,7 +102,19 @@ func (e *Engine) lockTool(ctx context.Context, tool, ref string, platforms []str
 	if s.Ref.Kind == spec.RefCommit {
 		return project.ToolLock{}, "", nil, ErrCommitRef
 	}
-	entry := project.ToolLock{Spec: tool, Ref: ref, Platforms: map[string]project.PlatformLock{}}
+	sel, err := e.SelectHost(ctx, s)
+	if err != nil {
+		return project.ToolLock{}, "", nil, err
+	}
+	if err := e.portable(sel); err != nil {
+		return project.ToolLock{}, "", nil, err
+	}
+	target, err := e.TargetFor(sel)
+	if err != nil {
+		return project.ToolLock{}, "", nil, err
+	}
+	target.Spec = s
+	entry := project.ToolLock{Spec: tool, Ref: ref, Host: sel.Host.URL, Type: sel.Host.Type, Path: sel.Path, Platforms: map[string]project.PlatformLock{}}
 	if entry.Ref == "" {
 		entry.Ref = "latest"
 	}
@@ -112,7 +125,12 @@ func (e *Engine) lockTool(ctx context.Context, tool, ref string, platforms []str
 		if !ok {
 			return entry, "", warns, fmt.Errorf("unknown platform %q in tuck.toml", pk)
 		}
-		plan, err := e.BuildPlan(ctx, s, PlanOpts{Platform: &pl, AllowUnverified: o.AllowUnverified, Base: base})
+		var plan *Plan
+		if base != nil {
+			plan, err = e.BuildPlan(ctx, s, PlanOpts{Platform: &pl, AllowUnverified: o.AllowUnverified, Base: base})
+		} else {
+			plan, err = e.BuildPlanFor(ctx, target, s.Ref, PlanOpts{Platform: &pl, AllowUnverified: o.AllowUnverified})
+		}
 		if err != nil {
 			if base != nil && isNoAsset(err) {
 				warns = append(warns, fmt.Sprintf("%s: no asset for %s (skipped)", tool, pk))
@@ -161,7 +179,7 @@ func firstLine(err error) string { return strings.SplitN(err.Error(), "\n", 2)[0
 
 // hashAsset downloads an asset only to compute its SHA-256 (tier-0 locking).
 func (e *Engine) hashAsset(ctx context.Context, plan *Plan) (string, error) {
-	rc, err := plan.Target.Provider.Open(ctx, plan.Target.Repo, plan.Asset)
+	rc, err := e.open(ctx, plan.Target, plan.Asset)
 	if err != nil {
 		return "", err
 	}
@@ -182,8 +200,19 @@ func (e *Engine) hashAsset(ctx context.Context, plan *Plan) (string, error) {
 // LockProblem describes how tuck.toml and tuck.lock disagree.
 type LockProblem struct{ Tool, Reason string }
 
-// CheckLock verifies that every tool in the project file is satisfied by the lock.
-func CheckLock(pf *project.File, lock *project.Lock) []LockProblem {
+// portable refuses project tools that only resolve through the user's own
+// aliases, which teammates and CI would not have.
+func (e *Engine) portable(sel HostSel) error {
+	if !e.Scope.IsProject() || sel.Alias == "" || e.Scope.Origin(sel.Alias) != config.OriginUser {
+		return nil
+	}
+	return fmt.Errorf("%s: is your personal host alias; declare it in tuck.toml so everyone resolves it the same way:\n  [hosts.%s]\n  type = %q\n  url = %q", sel.Alias, sel.Alias, sel.Host.Type, sel.Host.URL)
+}
+
+// CheckLock verifies that every tool in the project file is satisfied by the
+// lock, including that each tool still resolves to the host and repository
+// the lock records. It uses no network.
+func (e *Engine) CheckLock(ctx context.Context, pf *project.File, lock *project.Lock) []LockProblem {
 	var probs []LockProblem
 	for _, tool := range pf.ToolNames() {
 		ref := pf.Tools[tool]
@@ -194,9 +223,24 @@ func CheckLock(pf *project.File, lock *project.Lock) []LockProblem {
 				found = &t
 			}
 		}
+		var where string
+		if s, err := spec.Parse(tool); err != nil {
+			probs = append(probs, LockProblem{tool, err.Error()})
+			continue
+		} else if sel, err := e.SelectHost(ctx, s); err != nil {
+			probs = append(probs, LockProblem{tool, firstLine(err)})
+			continue
+		} else if err := e.portable(sel); err != nil {
+			probs = append(probs, LockProblem{tool, firstLine(err)})
+			continue
+		} else {
+			where = state.Key(sel.Host.URL, sel.Host.Type, sel.Path)
+		}
 		switch {
 		case found == nil:
 			probs = append(probs, LockProblem{tool, "not in tuck.lock"})
+		case found.Host != "" && state.Key(found.Host, found.Type, found.Path) != where:
+			probs = append(probs, LockProblem{tool, fmt.Sprintf("tuck.lock has it from %s/%s, but tuck.toml now resolves it to %s", found.Host, found.Path, where)})
 		case ref != "" && ref != "latest" && found.Ref != ref:
 			probs = append(probs, LockProblem{tool, fmt.Sprintf("tuck.toml asks for %s but tuck.lock was made for %s", ref, found.Ref)})
 		case ref != "" && ref != "latest" && !sameVersion(found.Tag, ref):
@@ -220,6 +264,36 @@ type SyncResult struct {
 	Tag     string
 	Skipped bool // already installed exactly
 	Err     error
+}
+
+// SyncPending lists the lock entries Sync would install (not already present).
+func (e *Engine) SyncPending(lock *project.Lock, only []string) []project.ToolLock {
+	pk := e.Platform.String()
+	st, _ := state.Load(e.Paths)
+	var out []project.ToolLock
+	keys := make([]string, 0, len(lock.Tools))
+	for k := range lock.Tools {
+		keys = append(keys, k)
+	}
+	sortStrings(keys)
+	for _, key := range keys {
+		t := lock.Tools[key]
+		if len(only) > 0 && !contains(only, t.Spec) {
+			continue
+		}
+		pl, ok := t.Platforms[pk]
+		if !ok {
+			continue
+		}
+		if cur, ok := st.Packages[key]; ok && cur.Current.Tag == t.Tag && cur.Current.Commit == t.Commit && cur.Current.Checksum == pl.Checksum {
+			continue
+		}
+		if t.Host == "" {
+			t.Host, t.Path = "(unrecorded)", t.Spec
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // Sync installs exactly what tuck.lock records for the current platform.
@@ -255,13 +329,13 @@ func (e *Engine) Sync(ctx context.Context, lock *project.Lock, only []string, o 
 			out = append(out, r)
 			continue
 		}
-		s, err := spec.Parse(t.Spec)
+		target, err := e.lockTarget(ctx, key, t)
 		if err != nil {
 			r.Err = err
 			out = append(out, r)
 			continue
 		}
-		plan, err := e.BuildPlan(ctx, s, PlanOpts{Expect: &Expectation{
+		plan, err := e.BuildPlanFor(ctx, target, spec.Ref{}, PlanOpts{Expect: &Expectation{
 			Tag: t.Tag, Commit: t.Commit, Asset: pl.Asset, Checksum: c, Trust: pl.Trust, RepoID: t.RepoID,
 			URL: pl.URL, Size: pl.Size, Bins: t.Bins,
 		}, AllowUnverified: true})
@@ -276,6 +350,32 @@ func (e *Engine) Sync(ctx context.Context, lock *project.Lock, only []string, o 
 		out = append(out, r)
 	}
 	return out
+}
+
+// lockTarget builds the target a lock entry pins. The host comes from the
+// lock itself; the spec is only consulted for the alias (credentials), and
+// only when it still names the same host.
+func (e *Engine) lockTarget(ctx context.Context, key string, t project.ToolLock) (Target, error) {
+	s, err := spec.Parse(t.Spec)
+	if err != nil {
+		return Target{}, err
+	}
+	sel, selErr := e.SelectHost(ctx, s)
+	if t.Host == "" { // lock written before hosts were recorded
+		if selErr != nil {
+			return Target{}, selErr
+		}
+	} else {
+		if selErr != nil || state.Key(sel.Host.URL, sel.Host.Type, sel.Path) != state.Key(t.Host, t.Type, t.Path) {
+			return Target{}, fmt.Errorf("tuck.lock pins %s/%s but %s does not resolve there; run `tuck lock`", t.Host, t.Path, t.Spec)
+		}
+	}
+	if state.Key(sel.Host.URL, sel.Host.Type, sel.Path) != key {
+		return Target{}, fmt.Errorf("tuck.lock entry %s does not match its tool %s; run `tuck lock`", key, t.Spec)
+	}
+	target, err := e.TargetFor(sel)
+	target.Spec = s
+	return target, err
 }
 
 func parseChecksum(s string) (verify.Checksum, error) {

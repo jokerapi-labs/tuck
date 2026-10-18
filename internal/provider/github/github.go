@@ -3,6 +3,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -208,4 +209,56 @@ func (p *Provider) Open(ctx context.Context, r provider.Repo, a provider.Asset) 
 		return nil, err
 	}
 	return resp.Body, nil
+}
+
+// Whoami identifies the token's user and, for classic tokens, its scopes.
+func (p *Provider) Whoami(ctx context.Context) (provider.Identity, error) {
+	resp, err := p.h.Do(ctx, p.api+"/user", "")
+	if err != nil {
+		return provider.Identity{}, err
+	}
+	defer resp.Body.Close()
+	var u struct {
+		Login string `json:"login"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&u); err != nil {
+		return provider.Identity{}, err
+	}
+	id := provider.Identity{Login: u.Login}
+	for _, s := range strings.Split(resp.Header.Get("X-OAuth-Scopes"), ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			id.Scopes = append(id.Scopes, s)
+		}
+	}
+	if exp := resp.Header.Get("GitHub-Authentication-Token-Expiration"); exp != "" {
+		for _, layout := range []string{"2006-01-02 15:04:05 MST", "2006-01-02 15:04:05 -0700", time.RFC3339} {
+			if t, err := time.Parse(layout, exp); err == nil {
+				id.Expires = t
+				break
+			}
+		}
+	}
+	return id, nil
+}
+
+// Search finds repositories by name, most starred first.
+func (p *Provider) Search(ctx context.Context, q string, limit int) ([]provider.RepoInfo, error) {
+	var v struct {
+		Items []struct {
+			FullName    string    `json:"full_name"`
+			Description string    `json:"description"`
+			Stars       int       `json:"stargazers_count"`
+			Archived    bool      `json:"archived"`
+			Pushed      time.Time `json:"pushed_at"`
+		} `json:"items"`
+	}
+	u := p.api + "/search/repositories?sort=stars&order=desc&per_page=" + strconv.Itoa(limit) + "&q=" + url.QueryEscape(q+" in:name,description")
+	if err := p.h.JSON(ctx, u, &v); err != nil {
+		return nil, err
+	}
+	var out []provider.RepoInfo
+	for _, it := range v.Items {
+		out = append(out, provider.RepoInfo{Path: it.FullName, Description: it.Description, Stars: it.Stars, Archived: it.Archived, Updated: it.Pushed})
+	}
+	return out, nil
 }

@@ -17,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/jokerapi-labs/tuck/internal/spec"
@@ -25,13 +24,19 @@ import (
 
 // Host describes a Git host Tuck can install from.
 type Host struct {
-	Type     string `json:"type"` // github | gitlab
-	URL      string `json:"url"`
-	Insecure bool   `json:"insecure,omitempty"` // allow http:// for a trusted internal host
+	Type string `json:"type"` // github | gitlab | gitea
+	URL  string `json:"url"`
+	// Insecure allows http:// for a trusted internal host. Only the user's own
+	// config may set it; project files never can.
+	Insecure bool `json:"insecure,omitempty"`
+	// TokenEnv names an environment variable holding this alias's token, so
+	// two aliases for the same host (say, a personal and a work account on
+	// github.com) can use different credentials. User config only.
+	TokenEnv string `json:"tokenEnv,omitempty"`
 }
 
 // Config is the on-disk configuration. No secrets: credentials live in the
-// OS keychain or environment, referenced by host URL.
+// OS keychain or environment, referenced by host URL and alias.
 type Config struct {
 	Version     int             `json:"version"`
 	DefaultHost string          `json:"defaultHost,omitempty"`
@@ -87,13 +92,38 @@ func (p Paths) EnsureDirs() error {
 
 // Builtin hosts, always available under their prefixes.
 var builtin = map[string]Host{
-	"gh": {Type: "github", URL: "https://github.com"},
-	"gl": {Type: "gitlab", URL: "https://gitlab.com"},
+	"gh":       {Type: "github", URL: "https://github.com"},
+	"gl":       {Type: "gitlab", URL: "https://gitlab.com"},
+	"codeberg": {Type: "gitea", URL: "https://codeberg.org"},
+	"gitea":    {Type: "gitea", URL: "https://gitea.com"},
 }
 
-var aliasRe = regexp.MustCompile(`^[a-z][a-z0-9-]+$`)
+// Builtin returns the builtin host for a prefix.
+func Builtin(prefix string) (Host, bool) {
+	h, ok := builtin[prefix]
+	return h, ok
+}
 
-// Load reads config.json; a missing file yields defaults.
+// Types are the supported host types.
+var Types = []string{"github", "gitlab", "gitea"}
+
+// ValidType reports whether t is a supported host type.
+func ValidType(t string) bool {
+	for _, v := range Types {
+		if v == t {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	aliasRe    = regexp.MustCompile(`^[a-z][a-z0-9-]{1,39}$`)
+	tokenEnvRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
+)
+
+// Load reads config.json; a missing file yields defaults. Hand edits are
+// validated with the same rules as `tuck host add`.
 func Load(p Paths) (*Config, error) {
 	c := &Config{Version: 1, Hosts: map[string]Host{}}
 	b, err := os.ReadFile(p.Config)
@@ -103,11 +133,28 @@ func Load(p Paths) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, c); err != nil {
-		return nil, fmt.Errorf("%s is not valid JSON: %w", p.Config, err)
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(c); err != nil {
+		return nil, fmt.Errorf("%s is not valid: %w", p.Config, err)
+	}
+	if c.Version > 1 {
+		return nil, fmt.Errorf("%s has version %d; this tuck understands 1 (upgrade tuck)", p.Config, c.Version)
 	}
 	if c.Hosts == nil {
 		c.Hosts = map[string]Host{}
+	}
+	for alias, h := range c.Hosts {
+		nh, err := ValidateHost(alias, h, true)
+		if err != nil {
+			return nil, fmt.Errorf("%s: host %q: %w", p.Config, alias, err)
+		}
+		c.Hosts[alias] = nh
+	}
+	if c.DefaultHost != "" {
+		if _, ok := c.Lookup(c.DefaultHost); !ok {
+			return nil, fmt.Errorf("%s: defaultHost %q is not a configured host", p.Config, c.DefaultHost)
+		}
 	}
 	return c, nil
 }
@@ -136,6 +183,11 @@ func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
 		os.Remove(name)
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(name)
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(name)
 		return err
@@ -147,7 +199,7 @@ func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(name, path)
 }
 
-// Default returns the default host prefix.
+// Default returns the configured default host prefix ("gh" if unset).
 func (c *Config) Default() string {
 	if c.DefaultHost != "" {
 		return c.DefaultHost
@@ -155,7 +207,7 @@ func (c *Config) Default() string {
 	return "gh"
 }
 
-// Lookup returns the host for a prefix (builtin or alias).
+// Lookup returns the host for a prefix (builtin or user alias).
 func (c *Config) Lookup(prefix string) (Host, bool) {
 	if h, ok := builtin[prefix]; ok {
 		return h, true
@@ -164,70 +216,66 @@ func (c *Config) Lookup(prefix string) (Host, bool) {
 	return h, ok
 }
 
-// Aliases lists builtin and user hosts sorted by name; builtin marks builtins.
-func (c *Config) Aliases() []struct {
-	Name    string
-	Host    Host
-	Builtin bool
-} {
-	var out []struct {
-		Name    string
-		Host    Host
-		Builtin bool
+// ValidateHost checks an alias and host definition and returns the host with
+// its URL normalized. fromUser is false for hosts declared in a project file,
+// which may not use insecure transport or name environment variables.
+func ValidateHost(alias string, h Host, fromUser bool) (Host, error) {
+	if !aliasRe.MatchString(alias) {
+		return h, fmt.Errorf("invalid alias %q: use 2-40 lowercase letters, digits and '-', starting with a letter", alias)
 	}
-	for n, h := range builtin {
-		out = append(out, struct {
-			Name    string
-			Host    Host
-			Builtin bool
-		}{n, h, true})
+	if spec.IsReservedAlias(alias) {
+		return h, fmt.Errorf("%q is reserved and cannot be used as an alias", alias)
 	}
-	for n, h := range c.Hosts {
-		out = append(out, struct {
-			Name    string
-			Host    Host
-			Builtin bool
-		}{n, h, false})
+	if !ValidType(h.Type) {
+		return h, fmt.Errorf("unsupported host type %q (supported: %s)", h.Type, strings.Join(Types, ", "))
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
-}
-
-// FindByURL returns the configured host (alias or builtin) whose URL matches
-// the given web host, so that direct URLs reuse credentials and type.
-func (c *Config) FindByURL(hostname string) (Host, bool) {
-	hostname = strings.ToLower(hostname)
-	for _, a := range c.Aliases() {
-		u, err := url.Parse(a.Host.URL)
-		if err == nil && strings.ToLower(u.Host) == hostname {
-			return a.Host, true
+	norm, err := NormalizeURL(h.URL, h.Insecure)
+	if err != nil {
+		return h, err
+	}
+	h.URL = norm
+	if !fromUser {
+		if h.Insecure {
+			return h, fmt.Errorf("project files cannot mark a host insecure; add it to your own config with `tuck host add --insecure`")
+		}
+		if h.TokenEnv != "" {
+			return h, fmt.Errorf("project files cannot name a token variable (it could send any environment secret to that host)")
 		}
 	}
-	return Host{}, false
+	if h.TokenEnv != "" && !tokenEnvRe.MatchString(h.TokenEnv) {
+		return h, fmt.Errorf("invalid tokenEnv %q: use an environment variable name like WORK_GITHUB_TOKEN", h.TokenEnv)
+	}
+	return h, nil
+}
+
+// NormalizeURL validates a host base URL and returns it lowercased (scheme
+// and host) without a trailing slash.
+func NormalizeURL(raw string, insecure bool) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", fmt.Errorf("invalid host URL %q (expected https://host[/path])", raw)
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return "", fmt.Errorf("host URL must not contain credentials, a query, or a fragment")
+	}
+	if u.Scheme == "http" && !insecure {
+		return "", fmt.Errorf("refusing http:// host %q; use https, or pass --insecure to trust this internal host explicitly", raw)
+	}
+	path := strings.TrimRight(u.EscapedPath(), "/")
+	for _, seg := range strings.Split(strings.Trim(path, "/"), "/") {
+		if seg == "." || seg == ".." {
+			return "", fmt.Errorf("host URL path must not contain . or .. segments")
+		}
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + path, nil
 }
 
 // AddHost validates and records a user alias.
 func (c *Config) AddHost(alias string, h Host) error {
-	if !aliasRe.MatchString(alias) {
-		return fmt.Errorf("invalid alias %q: use lowercase letters, digits and '-', starting with a letter, at least 2 characters", alias)
+	h, err := ValidateHost(alias, h, true)
+	if err != nil {
+		return err
 	}
-	if spec.IsReservedAlias(alias) {
-		return fmt.Errorf("%q is reserved and cannot be used as an alias", alias)
-	}
-	if h.Type != "github" && h.Type != "gitlab" {
-		return fmt.Errorf("unsupported host type %q (supported: github, gitlab)", h.Type)
-	}
-	u, err := url.Parse(h.URL)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return fmt.Errorf("invalid host URL %q", h.URL)
-	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return fmt.Errorf("host URL must not contain credentials, a query, or a fragment")
-	}
-	if u.Scheme == "http" && !h.Insecure {
-		return fmt.Errorf("refusing http:// host %q; use https, or pass --insecure to trust this internal host explicitly", h.URL)
-	}
-	h.URL = strings.TrimRight(h.URL, "/")
 	if c.Hosts == nil {
 		c.Hosts = map[string]Host{}
 	}
@@ -235,7 +283,7 @@ func (c *Config) AddHost(alias string, h Host) error {
 	return nil
 }
 
-// RemoveHost deletes a user alias.
+// RemoveHost deletes a user alias. Removing the default resets it to gh.
 func (c *Config) RemoveHost(alias string) error {
 	if _, ok := builtin[alias]; ok {
 		return fmt.Errorf("%q is a builtin host and cannot be removed", alias)
@@ -244,5 +292,8 @@ func (c *Config) RemoveHost(alias string) error {
 		return fmt.Errorf("no such host alias %q", alias)
 	}
 	delete(c.Hosts, alias)
+	if c.DefaultHost == alias {
+		c.DefaultHost = ""
+	}
 	return nil
 }

@@ -76,3 +76,31 @@ func (e *RateLimitError) Error() string {
 	}
 	return fmt.Sprintf("rate limited by host until %s; authenticate with `tuck auth login` or set a token", e.Reset.Local().Format(time.Kitchen))
 }
+
+// Identity is who a token belongs to and what it may do.
+type Identity struct {
+	Login string
+	// Scopes the host reports for the token (classic GitHub tokens, GitLab
+	// tokens). Empty when the host does not say (fine-grained GitHub tokens).
+	Scopes  []string
+	Expires time.Time // zero if unknown or never
+}
+
+// Identifier is implemented by providers that can check a token.
+type Identifier interface {
+	Whoami(ctx context.Context) (Identity, error)
+}
+
+// RepoInfo is a search result.
+type RepoInfo struct {
+	Path        string
+	Description string
+	Stars       int
+	Archived    bool
+	Updated     time.Time
+}
+
+// Searcher is implemented by providers that can search repositories.
+type Searcher interface {
+	Search(ctx context.Context, query string, limit int) ([]RepoInfo, error)
+}

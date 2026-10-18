@@ -14,8 +14,8 @@ func (a *app) showPlan(verb string, pl *engine.Plan) {
 	if p.JSON || p.Quiet {
 		return
 	}
-	row := func(k, v string) { fmt.Fprintf(p.Err, "  %-9s %s\n", k, v) }
-	fmt.Fprintf(p.Err, "%s %s\n", p.Bold(verb), p.Bold(pl.Target.Label))
+	row := func(k, v string) { p.Eprintf("  %-9s %s\n", k, v) }
+	p.Eprintf("%s %s\n", p.Bold(verb), p.Bold(pl.Target.Label))
 	row("version", fmt.Sprintf("%s  (commit %s)", pl.Tag, short(pl.Commit)))
 	row("source", pl.Target.Repo.String())
 	asset := pl.Asset.Name

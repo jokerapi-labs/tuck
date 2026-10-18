@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/jokerapi-labs/tuck/internal/config"
 	"github.com/jokerapi-labs/tuck/internal/engine"
 	"github.com/jokerapi-labs/tuck/internal/project"
 	"github.com/jokerapi-labs/tuck/internal/spec"
@@ -27,16 +29,129 @@ func (a *app) loadProject() (*project.File, string, string, error) {
 	if err != nil {
 		return nil, "", "", err
 	}
+	if err := a.useProjectScope(f); err != nil {
+		return nil, "", "", err
+	}
 	return f, path, filepath.Join(f.Dir, project.LockName), nil
+}
+
+// useProjectScope makes the engine resolve against tuck.toml's hosts and
+// default host instead of the user's.
+func (a *app) useProjectScope(f *project.File) error {
+	sc, err := a.cfg.ProjectScope(f.ConfigHosts(), f.DefaultHost)
+	if err != nil {
+		return err
+	}
+	a.eng.Scope = sc
+	a.eng.Override = nil
+	return nil
+}
+
+// projectTool turns what the user typed into a portable tuck.toml entry. A
+// spec that relies on a personal alias, a --host, or an unregistered URL is
+// rewritten as alias:path, and the host is declared under [hosts] so that
+// teammates and CI resolve it identically.
+func (a *app) projectTool(cmd *cobra.Command, f *project.File, s spec.Spec, hf *hostFlags) (string, error) {
+	ctx := cmd.Context()
+	base := s
+	base.Ref = spec.Ref{}
+	if s.Kind == spec.KindShort && hf.host == "" {
+		if ud, _ := a.cfg.UserScope().Default(); ud != "gh" && f.DefaultHost == "" {
+			a.p.Infof("note: in a project, bare owner/repo means %s (tuck.toml defaultHost), not your personal default %s", "gh", ud)
+		}
+		return base.String(), nil
+	}
+	// Already portable: a builtin host or one tuck.toml declares.
+	if hf.host == "" {
+		if err := a.useProjectScope(f); err != nil {
+			return "", err
+		}
+		if sel, err := a.eng.SelectHost(ctx, s); err == nil && (sel.Alias == "" || a.eng.Scope.Origin(sel.Alias) != config.OriginUser) && sel.Alias != "" {
+			return sel.Alias + ":" + sel.Path, nil
+		}
+	}
+	// Resolve the host the way the user meant it: their own scope and --host.
+	user := a.cfg.UserScope()
+	saved := a.eng.Scope
+	a.eng.Scope = user
+	defer func() { a.eng.Scope = saved }()
+	if err := hf.apply(a); err != nil {
+		return "", err
+	}
+	sel, err := a.eng.SelectHost(ctx, s)
+	a.eng.Override = nil
+	if err != nil {
+		return "", err
+	}
+	if sel.Alias != "" && user.Origin(sel.Alias) == config.OriginBuiltin {
+		return sel.Alias + ":" + sel.Path, nil
+	}
+	if sel.Host.Insecure {
+		return "", fmt.Errorf("%s uses plain http; project files only allow https hosts", sel.Host.URL)
+	}
+	alias := sel.Alias
+	if alias == "" {
+		alias = deriveAlias(sel.Host.URL)
+	}
+	for i := 2; ; i++ {
+		ph, inProject := f.Hosts[alias]
+		uh, inUser := a.cfg.Hosts[alias]
+		if (!inProject || ph.URL == sel.Host.URL) && (!inUser || uh.URL == sel.Host.URL) {
+			break
+		}
+		alias = fmt.Sprintf("%s-%d", deriveAlias(sel.Host.URL), i)
+	}
+	if f.Hosts == nil {
+		f.Hosts = map[string]project.HostDef{}
+	}
+	if _, ok := f.Hosts[alias]; !ok {
+		f.Hosts[alias] = project.HostDef{Type: sel.Host.Type, URL: sel.Host.URL}
+		a.p.Infof("declared host %s = %s (%s) in tuck.toml", alias, sel.Host.URL, sel.Host.Type)
+	}
+	return alias + ":" + sel.Path, nil
+}
+
+// deriveAlias makes an alias from a host URL: git.corp.example -> git-corp-example.
+func deriveAlias(hostURL string) string {
+	u, _ := url.Parse(hostURL)
+	h := "host"
+	if u != nil {
+		h = strings.ToLower(u.Hostname())
+	}
+	var b strings.Builder
+	for _, r := range h {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		} else if b.Len() > 0 && !strings.HasSuffix(b.String(), "-") {
+			b.WriteRune('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if len(out) > 36 {
+		out = strings.Trim(out[:36], "-")
+	}
+	if out == "" || out[0] < 'a' || out[0] > 'z' || len(out) < 2 || spec.IsReservedAlias(out) {
+		out = "h-" + out
+	}
+	return out
 }
 
 func (a *app) cmdAdd() *cobra.Command {
 	var noLock bool
+	var hf hostFlags
 	cmd := &cobra.Command{
 		Use:   "add <package>",
 		Short: "Add a tool to this project's tuck.toml",
-		Long:  "Record a tool (optionally with @version) in tuck.toml, creating it if needed, and update tuck.lock. Teammates and CI then run `tuck sync`.",
-		Args:  cobra.ExactArgs(1),
+		Long: `Record a tool (optionally with @version) in tuck.toml, creating it if needed,
+and update tuck.lock. Teammates and CI then run 'tuck sync'.
+
+A tool from your own host alias or a --host is written as alias:path and the
+host is declared in tuck.toml, so the project works on every machine.`,
+		Example: `  tuck add sharkdp/bat
+  tuck add BurntSushi/ripgrep@14.1.0
+  tuck add work:platform/deployer            copies your 'work' host into tuck.toml
+  tuck add team/tool --host https://git.corp.example`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(); err != nil {
 				return err
@@ -52,9 +167,6 @@ func (a *app) cmdAdd() *cobra.Command {
 			if s.Ref.Kind == spec.RefTag {
 				ref = s.Ref.Value
 			}
-			base := s
-			base.Ref = spec.Ref{}
-			tool := base.String()
 
 			cwd, _ := os.Getwd()
 			path, ferr := project.Find(cwd)
@@ -63,6 +175,13 @@ func (a *app) cmdAdd() *cobra.Command {
 				path = filepath.Join(cwd, project.ConfigName)
 				f = &project.File{Tools: map[string]string{}, Platforms: project.DefaultPlatforms, Dir: cwd}
 			} else if f, err = project.Load(path); err != nil {
+				return err
+			}
+			tool, err := a.projectTool(cmd, f, s, &hf)
+			if err != nil {
+				return err
+			}
+			if err := a.useProjectScope(f); err != nil {
 				return err
 			}
 			f.Tools[tool] = ref
@@ -77,6 +196,7 @@ func (a *app) cmdAdd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&noLock, "no-lock", false, "do not update tuck.lock")
+	hf.register(cmd)
 	return cmd
 }
 
@@ -160,7 +280,7 @@ is re-resolved and tuck.lock is never modified.`,
 					return err
 				}
 			}
-			if probs := engine.CheckLock(f, lock); len(probs) > 0 {
+			if probs := a.eng.CheckLock(cmd.Context(), f, lock); len(probs) > 0 {
 				if frozen {
 					var lines []string
 					for _, p := range probs {
@@ -178,6 +298,23 @@ is re-resolved and tuck.lock is never modified.`,
 				}
 				if lock, err = project.LoadLock(lockPath); err != nil {
 					return err
+				}
+			}
+			if pending := a.eng.SyncPending(lock, args); len(pending) > 0 && !a.p.JSON {
+				a.p.Infof("tuck.lock will install:")
+				for _, t := range pending {
+					a.p.Infof("  %s %s  (%s/%s)", t.Spec, t.Tag, t.Host, t.Path)
+				}
+				// sync is declarative, so non-interactive runs (CI) proceed;
+				// an interactive run of a freshly cloned project asks first.
+				if a.p.Interactive() {
+					ok, err := a.p.Confirm("Continue?")
+					if err != nil {
+						return err
+					}
+					if !ok {
+						return errSilent
+					}
 				}
 			}
 			results := a.eng.Sync(cmd.Context(), lock, args, engine.ExecOpts{Force: force, Progress: a.p.Progress("downloading")})

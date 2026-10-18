@@ -163,3 +163,45 @@ func (p *Provider) Open(ctx context.Context, r provider.Repo, a provider.Asset) 
 	}
 	return resp.Body, nil
 }
+
+// Whoami identifies the token's user and its scopes.
+func (p *Provider) Whoami(ctx context.Context) (provider.Identity, error) {
+	var u struct {
+		Username string `json:"username"`
+	}
+	if err := p.h.JSON(ctx, p.web+"/api/v4/user", &u); err != nil {
+		return provider.Identity{}, err
+	}
+	id := provider.Identity{Login: u.Username}
+	var t struct {
+		Scopes    []string `json:"scopes"`
+		ExpiresAt string   `json:"expires_at"`
+	}
+	if err := p.h.JSON(ctx, p.web+"/api/v4/personal_access_tokens/self", &t); err == nil {
+		id.Scopes = t.Scopes
+		if e, err := time.Parse("2006-01-02", t.ExpiresAt); err == nil {
+			id.Expires = e
+		}
+	}
+	return id, nil
+}
+
+// Search finds projects by name, most starred first.
+func (p *Provider) Search(ctx context.Context, q string, limit int) ([]provider.RepoInfo, error) {
+	var v []struct {
+		Path        string    `json:"path_with_namespace"`
+		Description string    `json:"description"`
+		Stars       int       `json:"star_count"`
+		Archived    bool      `json:"archived"`
+		Activity    time.Time `json:"last_activity_at"`
+	}
+	u := p.web + "/api/v4/projects?order_by=star_count&sort=desc&simple=true&per_page=" + strconv.Itoa(limit) + "&search=" + url.QueryEscape(q)
+	if err := p.h.JSON(ctx, u, &v); err != nil {
+		return nil, err
+	}
+	var out []provider.RepoInfo
+	for _, it := range v {
+		out = append(out, provider.RepoInfo{Path: it.Path, Description: it.Description, Stars: it.Stars, Archived: it.Archived, Updated: it.Activity})
+	}
+	return out, nil
+}

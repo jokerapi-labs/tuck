@@ -87,17 +87,24 @@ func (e *Engine) BuildPlan(ctx context.Context, s spec.Spec, o PlanOpts) (*Plan,
 		p.Target, p.Release, p.Tag, p.Commit, p.RepoID, p.Manifest = b.Target, b.Release, b.Tag, b.Commit, b.RepoID, b.Manifest
 		return e.finishPlan(ctx, p, o)
 	}
-	t, err := e.ResolveTarget(s)
+	t, err := e.ResolveTarget(ctx, s)
 	if err != nil {
 		return nil, err
 	}
-	p.Target = t
+	return e.BuildPlanFor(ctx, t, s.Ref, o)
+}
+
+// BuildPlanFor plans an install for an already resolved target.
+func (e *Engine) BuildPlanFor(ctx context.Context, t Target, ref spec.Ref, o PlanOpts) (*Plan, error) {
+	p := &Plan{Platform: e.Platform, AssetGlob: o.AssetGlob, Target: t}
+	if o.Platform != nil {
+		p.Platform = *o.Platform
+	}
 
 	if o.Expect != nil && o.Expect.URL != "" && !t.Authenticated {
 		return e.expectedPlan(ctx, p, o)
 	}
 
-	ref := s.Ref
 	if o.Expect != nil {
 		ref = spec.Ref{Kind: spec.RefTag, Value: o.Expect.Tag}
 	}
@@ -309,7 +316,7 @@ func hostDigest(a provider.Asset) (verify.Checksum, bool) {
 }
 
 func (e *Engine) readAsset(ctx context.Context, p *Plan, a provider.Asset) ([]byte, error) {
-	rc, err := p.Target.Provider.Open(ctx, p.Target.Repo, a)
+	rc, err := e.open(ctx, p.Target, a)
 	if err != nil {
 		return nil, err
 	}

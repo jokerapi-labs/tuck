@@ -27,10 +27,34 @@ var DefaultPlatforms = []string{"darwin-arm64", "darwin-x64", "linux-x64", "linu
 
 // File is tuck.toml.
 type File struct {
+	// DefaultHost is the host bare owner/repo specs resolve to in this
+	// project (a builtin or a [hosts] alias). Default: gh. The user's own
+	// default host never applies to a project, so it resolves the same way on
+	// every machine.
+	DefaultHost string `toml:"defaultHost,omitempty"`
+	// Hosts declares the hosts this project uses beyond the builtins.
+	Hosts map[string]HostDef `toml:"hosts,omitempty"`
 	// Tools maps a package spec (no @ref) to a version: "latest" or a tag.
 	Tools     map[string]string `toml:"tools"`
 	Platforms []string          `toml:"platforms,omitempty"`
 	Dir       string            `toml:"-"` // directory containing the file
+}
+
+// HostDef is a host declared by a project. It deliberately has no fields for
+// insecure transport or token variables: only a user's own config may set
+// those.
+type HostDef struct {
+	Type string `toml:"type"`
+	URL  string `toml:"url"`
+}
+
+// ConfigHosts converts the project hosts for config.ProjectScope.
+func (f *File) ConfigHosts() map[string]config.Host {
+	out := map[string]config.Host{}
+	for a, h := range f.Hosts {
+		out[a] = config.Host{Type: h.Type, URL: h.URL}
+	}
+	return out
 }
 
 // Find searches dir and its parents for tuck.toml.
@@ -76,9 +100,11 @@ func Load(path string) (*File, error) {
 func (f *File) Save(path string) error {
 	var buf bytes.Buffer
 	if err := toml.NewEncoder(&buf).Encode(struct {
-		Platforms []string          `toml:"platforms,omitempty"`
-		Tools     map[string]string `toml:"tools"`
-	}{Platforms: onlyIfCustom(f.Platforms), Tools: f.Tools}); err != nil {
+		DefaultHost string             `toml:"defaultHost,omitempty"`
+		Platforms   []string           `toml:"platforms,omitempty"`
+		Hosts       map[string]HostDef `toml:"hosts,omitempty"`
+		Tools       map[string]string  `toml:"tools"`
+	}{DefaultHost: f.DefaultHost, Platforms: onlyIfCustom(f.Platforms), Hosts: f.Hosts, Tools: f.Tools}); err != nil {
 		return err
 	}
 	return config.WriteFileAtomic(path, buf.Bytes(), 0o644)
@@ -120,8 +146,13 @@ type PlatformLock struct {
 
 // ToolLock is one resolved tool.
 type ToolLock struct {
-	Spec      string                  `json:"spec"` // as written in tuck.toml
-	Ref       string                  `json:"ref"`  // requested version
+	Spec string `json:"spec"` // as written in tuck.toml
+	Ref  string `json:"ref"`  // requested version
+	// Host, Type and Path say exactly where the tool comes from, so sync never
+	// depends on how aliases are configured on the machine running it.
+	Host      string                  `json:"host"`
+	Type      string                  `json:"type"`
+	Path      string                  `json:"path"`
 	Tag       string                  `json:"tag"`
 	Commit    string                  `json:"commit"`
 	RepoID    string                  `json:"repoId,omitempty"`

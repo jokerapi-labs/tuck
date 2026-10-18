@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jokerapi-labs/tuck/internal/engine"
+	"github.com/jokerapi-labs/tuck/internal/provider"
 	"github.com/jokerapi-labs/tuck/internal/ui"
 )
 
@@ -41,10 +43,14 @@ func archive(ver string) []byte {
 	return buf.Bytes()
 }
 
-func newFakeGitLab(t *testing.T) *fakeGitLab {
+const fakeUserToken = "glpat-validuser0123456789"
+
+func newFakeGitLab(t *testing.T) *fakeGitLab { return newFakeGitLabTLS(t, false) }
+
+func newFakeGitLabTLS(t *testing.T, useTLS bool) *fakeGitLab {
 	f := &fakeGitLab{releases: []string{"v1.0.0"}}
 	assetFor := func(ver string) string { return fmt.Sprintf("tool_%s_%s_%s.tar.gz", ver, runtime.GOOS, runtime.GOARCH) }
-	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		path := r.URL.EscapedPath()
@@ -52,6 +58,17 @@ func newFakeGitLab(t *testing.T) *fakeGitLab {
 			f.tokens = append(f.tokens, r.Header.Get("PRIVATE-TOKEN"))
 		}
 		switch {
+		case path == "/api/v4/version":
+			w.WriteHeader(401)
+			w.Write([]byte(`{"message":"401 Unauthorized"}`))
+		case path == "/api/v4/user":
+			if r.Header.Get("PRIVATE-TOKEN") != fakeUserToken {
+				w.WriteHeader(401)
+				return
+			}
+			w.Write([]byte(`{"username":"dev"}`))
+		case path == "/api/v4/personal_access_tokens/self":
+			w.Write([]byte(`{"scopes":["read_api","api"]}`))
 		case path == "/api/v4/projects/team%2Ftool/releases":
 			var out []map[string]any
 			for i, tag := range f.releases {
@@ -110,16 +127,52 @@ func newFakeGitLab(t *testing.T) *fakeGitLab {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
+	})
+	if useTLS {
+		f.srv = httptest.NewTLSServer(handler)
+		c := f.srv.Client()
+		c.CheckRedirect = provider.RedirectPolicy
+		testHTTP = c
+		t.Cleanup(func() { testHTTP = nil })
+	} else {
+		f.srv = httptest.NewServer(handler)
+	}
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// testHTTP, when set, replaces the engine's HTTP client (to trust a test TLS
+// server). testKeychain replaces the OS keychain so tests never touch it.
+var (
+	testHTTP     *http.Client
+	testKeychain = memKeychain{}
+)
+
+type memKeychain map[string]string
+
+func (m memKeychain) Get(a string) (string, error) { return m[a], nil }
+func (m memKeychain) Set(a, t string) error        { m[a] = t; return nil }
+func (m memKeychain) Delete(a string) error        { delete(m, a); return nil }
+
+func init() {
+	testEngineHook = func(e *engine.Engine) {
+		e.Auth.Store = testKeychain
+		if testHTTP != nil {
+			e.HTTP = testHTTP
+		}
+	}
 }
 
 // run executes tuck in-process and returns stdout, stderr and the error.
 func run(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
+	return runIn(t, "", args...)
+}
+
+func runIn(t *testing.T, stdin string, args ...string) (string, string, error) {
+	t.Helper()
 	var out, errb bytes.Buffer
-	p := &ui.Printer{Out: &out, Err: &errb, In: strings.NewReader("")}
+	p := &ui.Printer{Out: &out, Err: &errb, In: strings.NewReader(stdin)}
 	root := newRoot(p)
 	root.SetArgs(args)
 	root.SetOut(&out)
@@ -137,8 +190,11 @@ func setupEnv(t *testing.T) string {
 	t.Setenv("TUCK_HOME", home)
 	t.Setenv("TUCK_CONFIG", "")
 	t.Setenv("NO_COLOR", "1")
-	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "TUCK_GITHUB_TOKEN", "TUCK_GITLAB_TOKEN"} {
+	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "TUCK_DEFAULT_HOST", "TUCK_TOKEN_127_0_0_1"} {
 		t.Setenv(k, "")
+	}
+	for k := range testKeychain {
+		delete(testKeychain, k)
 	}
 	return home
 }
@@ -215,7 +271,7 @@ func TestCLIFullLifecycleOnSelfHostedGitLab(t *testing.T) {
 		t.Errorf("peek: %v %s", err, out)
 	}
 	out, _, _ = run(t, "auth", "status", "--json")
-	if !strings.Contains(out, "environment") || strings.Contains(out, "glpat") {
+	if !strings.Contains(out, "env TUCK_TOKEN_127_0_0_1") || strings.Contains(out, "glpat") {
 		t.Errorf("auth status: %s", out)
 	}
 
@@ -273,8 +329,10 @@ func TestCLIFullLifecycleOnSelfHostedGitLab(t *testing.T) {
 
 func TestCLIProjectLockAndSync(t *testing.T) {
 	home := setupEnv(t)
-	f := newFakeGitLab(t)
-	run(t, "host", "add", "corp", f.srv.URL, "--type", "gitlab", "--insecure")
+	f := newFakeGitLabTLS(t, true)
+	if _, _, err := run(t, "host", "add", "corp", f.srv.URL, "--type", "gitlab"); err != nil {
+		t.Fatal(err)
+	}
 
 	proj := t.TempDir()
 	cwd, _ := os.Getwd()
@@ -285,9 +343,15 @@ func TestCLIProjectLockAndSync(t *testing.T) {
 		// platforms without an asset for this OS/arch are only warnings; locking must succeed
 		t.Fatalf("add: %v\n%s", err, errOut)
 	}
-	if b, _ := os.ReadFile("tuck.toml"); !strings.Contains(string(b), `"corp:team/tool" = "1.0.0"`) {
-		t.Fatalf("tuck.toml: %s", b)
+	b, _ := os.ReadFile("tuck.toml")
+	if !strings.Contains(string(b), `"corp:team/tool" = "1.0.0"`) || !strings.Contains(string(b), "[hosts.corp]") || !strings.Contains(string(b), f.srv.URL) {
+		t.Fatalf("tuck.toml must name the tool and declare its host: %s", b)
 	}
+	if lb, _ := os.ReadFile("tuck.lock"); !strings.Contains(string(lb), `"host": "`+f.srv.URL+`"`) {
+		t.Fatalf("tuck.lock must record the host: %s", lb)
+	}
+	// A teammate without the 'corp' alias can still sync.
+	run(t, "host", "remove", "corp")
 	if _, err := os.Stat("tuck.lock"); err != nil {
 		t.Fatal("tuck.lock not written")
 	}
@@ -303,7 +367,7 @@ func TestCLIProjectLockAndSync(t *testing.T) {
 		t.Fatalf("frozen sync must install the locked version: %q", got)
 	}
 	// Drift is an error under --frozen, with exit code 1.
-	os.WriteFile("tuck.toml", []byte("[tools]\n\"corp:team/tool\" = \"1.1.0\"\n"), 0o644)
+	os.WriteFile("tuck.toml", []byte("[hosts.corp]\ntype = \"gitlab\"\nurl = \""+f.srv.URL+"\"\n\n[tools]\n\"corp:team/tool\" = \"1.1.0\"\n"), 0o644)
 	_, _, err := run(t, "sync", "--frozen")
 	if err == nil || !strings.Contains(err.Error(), "disagree") {
 		t.Fatalf("want drift error, got %v", err)
@@ -334,10 +398,14 @@ func TestCLIUsageErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unknown host") {
 		t.Errorf("%v", err)
 	}
-	// around is not available yet but explains itself.
-	_, _, err = run(t, "around", "editor")
-	if err == nil || !strings.Contains(err.Error(), "tuck in owner/repo") {
+	// A bare name gets pointed at search.
+	_, _, err = run(t, "in", "bat")
+	if err == nil || !strings.Contains(err.Error(), "tuck search bat") || exitCode(err) == exitOK {
 		t.Errorf("%v", err)
+	}
+	// --host-type without a URL is a usage error.
+	if _, _, err = run(t, "in", "a/b", "--host-type", "gitlab"); err == nil {
+		t.Error("--host-type alone accepted")
 	}
 }
 
@@ -419,5 +487,93 @@ func TestExampleManifestsValidate(t *testing.T) {
 		if _, _, err := run(t, "validate", f); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
+	}
+}
+
+// Hosts end to end: detection, default host, --host aliases and one-off URLs,
+// several aliases for one server, and PAT login verified against the host.
+func TestCLIHostsAndPATs(t *testing.T) {
+	home := setupEnv(t)
+	f := newFakeGitLabTLS(t, true)
+
+	// Type is detected; the alias becomes the default.
+	if _, errOut, err := run(t, "host", "add", "corp", f.srv.URL, "--default"); err != nil || !strings.Contains(errOut, "detected gitlab") {
+		t.Fatalf("host add: %v %s", err, errOut)
+	}
+	if out, _, _ := run(t, "host", "default"); !strings.Contains(out, "corp (config)") {
+		t.Errorf("host default: %q", out)
+	}
+	// Replacing an alias needs --force.
+	if _, _, err := run(t, "host", "add", "corp", "https://elsewhere.example", "--type", "gitlab"); err == nil {
+		t.Error("alias replaced without --force")
+	}
+
+	// PAT login: a wrong token is rejected and not stored; a good one is.
+	if _, _, err := runIn(t, "glpat-wrongwrongwrong1234\n", "auth", "login", "corp", "--with-token"); err == nil || !strings.Contains(err.Error(), "rejected") {
+		t.Fatalf("bad token accepted: %v", err)
+	}
+	if len(testKeychain) != 0 {
+		t.Fatalf("rejected token was stored: %v", testKeychain)
+	}
+	_, errOut, err := runIn(t, fakeUserToken+"\n", "auth", "login", "corp", "--with-token")
+	if err != nil || !strings.Contains(errOut, "as dev") || !strings.Contains(errOut, "more than Tuck needs (api)") {
+		t.Fatalf("login: %v %s", err, errOut)
+	}
+	if strings.Contains(errOut, fakeUserToken) {
+		t.Fatal("token printed")
+	}
+	out, _, _ := run(t, "auth", "status", "--check", "--json")
+	if !strings.Contains(out, `"login": "dev"`) || strings.Contains(out, fakeUserToken) {
+		t.Errorf("auth status: %s", out)
+	}
+
+	// Bare owner/repo goes to the default host, with the alias's token.
+	if _, errOut, err := run(t, "in", "team/tool", "--yes"); err != nil {
+		t.Fatalf("install via default host: %v %s", err, errOut)
+	}
+	f.mu.Lock()
+	last := f.tokens[len(f.tokens)-1]
+	f.mu.Unlock()
+	if last != fakeUserToken {
+		t.Errorf("default host install did not use the alias token: %q", last)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "bin", "tool")); err != nil {
+		t.Fatal(err)
+	}
+	run(t, "out", "tool", "--yes")
+
+	// A second alias for the same server keeps separate credentials.
+	run(t, "host", "add", "corp2", f.srv.URL, "--type", "gitlab")
+	f.mu.Lock()
+	f.tokens = nil
+	f.mu.Unlock()
+	if _, errOut, err := run(t, "peek", "team/tool", "--host", "corp2"); err != nil {
+		t.Fatalf("--host alias: %v %s", err, errOut)
+	}
+	f.mu.Lock()
+	for _, tk := range f.tokens {
+		if tk != "" {
+			t.Errorf("corp2 has no token but sent %q", tk)
+		}
+	}
+	f.mu.Unlock()
+
+	// One-off host: no alias, type given or detected.
+	run(t, "host", "default", "--unset")
+	if out, errOut, err := run(t, "peek", "team/tool", "--host", f.srv.URL, "--host-type", "gitlab", "--json"); err != nil || !strings.Contains(out, `"tag": "v1.0.0"`) {
+		t.Fatalf("one-off host: %v %s %s", err, out, errOut)
+	}
+	// Removing the alias also removes its stored token.
+	run(t, "host", "remove", "corp")
+	for k := range testKeychain {
+		if strings.HasSuffix(k, "#corp") {
+			t.Errorf("token for removed alias remains: %s", k)
+		}
+	}
+
+	// TUCK_DEFAULT_HOST overrides the configured default for one shell/CI job.
+	t.Setenv("TUCK_DEFAULT_HOST", "corp2")
+	if out, _, _ := run(t, "host", "list", "--json"); !strings.Contains(out, `"defaultSource": "TUCK_DEFAULT_HOST"`) {
+		t.Errorf("env default: %s", out)
 	}
 }
