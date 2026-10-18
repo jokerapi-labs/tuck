@@ -232,7 +232,7 @@ func (e *Engine) selectAsset(p *Plan, o PlanOpts) error {
 		}
 		return fmt.Errorf("manifest expects asset %q for %s but release %s has: %s", name, p.Platform, p.Tag, strings.Join(names, ", "))
 	}
-	sel, err := assets.Select(rel.Assets, p.Platform, o.AssetGlob)
+	sel, err := assets.Select(rel.Assets, p.Platform, assets.Options{Glob: o.AssetGlob, Name: p.Target.RepoName()})
 	if err != nil {
 		return err
 	}

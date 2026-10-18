@@ -9,6 +9,7 @@ package extract
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"compress/bzip2"
 	"compress/gzip"
 	"errors"
@@ -19,6 +20,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/ulikunitz/xz"
 )
 
 // Limits bound extraction to defeat decompression bombs.
@@ -58,13 +61,32 @@ func Extract(src, name, dest string, lim Limits) error {
 		return w.tarFile(src, func(r io.Reader) (io.Reader, error) { return gzip.NewReader(r) })
 	case strings.HasSuffix(lower, ".tar.bz2"), strings.HasSuffix(lower, ".tbz2"):
 		return w.tarFile(src, func(r io.Reader) (io.Reader, error) { return bzip2.NewReader(r), nil })
+	case strings.HasSuffix(lower, ".tar.xz"), strings.HasSuffix(lower, ".txz"):
+		return w.tarFile(src, newXZ)
 	case strings.HasSuffix(lower, ".tar"):
 		return w.tarFile(src, func(r io.Reader) (io.Reader, error) { return r, nil })
 	case strings.HasSuffix(lower, ".gz"):
-		return w.gzFile(src, strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)))
+		return w.single(src, name, func(r io.Reader) (io.Reader, error) { return gzip.NewReader(r) })
+	case strings.HasSuffix(lower, ".bz2"):
+		return w.single(src, name, func(r io.Reader) (io.Reader, error) { return bzip2.NewReader(r), nil })
+	case strings.HasSuffix(lower, ".xz"):
+		return w.single(src, name, newXZ)
 	default:
-		return w.raw(src, filepath.Base(name))
+		return w.raw(src, w.exeName(filepath.Base(name)))
 	}
+}
+
+func newXZ(r io.Reader) (io.Reader, error) {
+	return xz.ReaderConfig{SingleStream: true}.NewReader(bufio.NewReader(r))
+}
+
+// exeName gives a bare executable the ".exe" Windows needs to run it
+// (kind-windows-amd64 -> kind-windows-amd64.exe).
+func (w *writer) exeName(name string) string {
+	if w.windows && !strings.HasSuffix(strings.ToLower(name), ".exe") {
+		return name + ".exe"
+	}
+	return name
 }
 
 type writer struct {
@@ -342,22 +364,27 @@ func (w *writer) zip(src string) error {
 	return nil
 }
 
-func (w *writer) gzFile(src, name string) error {
+// single decompresses a one-file asset (tool.gz, tool_linux_amd64.bz2) to
+// its name without the compression suffix.
+func (w *writer) single(src, name string, dec func(io.Reader) (io.Reader, error)) error {
 	f, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	gr, err := gzip.NewReader(f)
+	r, err := dec(f)
 	if err != nil {
 		return fmt.Errorf("reading archive: %w", err)
 	}
-	defer gr.Close()
-	p, err := w.target(name)
+	if c, ok := r.(io.Closer); ok {
+		defer c.Close()
+	}
+	base := filepath.Base(name)
+	p, err := w.target(w.exeName(strings.TrimSuffix(base, filepath.Ext(base))))
 	if err != nil {
 		return err
 	}
-	return w.writeFile(p, gr, 0o755)
+	return w.writeFile(p, r, 0o755)
 }
 
 func (w *writer) raw(src, name string) error {

@@ -73,8 +73,8 @@ var corpus = map[string][]string{
 	"universal-mac": {
 		"tool_1.0_darwin_universal.tar.gz", "tool_1.0_linux_amd64.tar.gz",
 	},
-	"xz-only": {
-		"tool-1.0-linux-x86_64.tar.xz", "tool-1.0-darwin-arm64.tar.gz",
+	"zst-only": {
+		"tool-1.0-linux-x86_64.tar.zst", "tool-1.0-darwin-arm64.tar.gz",
 	},
 }
 
@@ -116,7 +116,7 @@ func TestSelectCorpus(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.repo+"/"+tc.p.String(), func(t *testing.T) {
-			got, err := Select(mk(corpus[tc.repo]...), tc.p, "")
+			got, err := Select(mk(corpus[tc.repo]...), tc.p, Options{})
 			if err != nil {
 				t.Fatalf("error: %v", err)
 			}
@@ -128,11 +128,11 @@ func TestSelectCorpus(t *testing.T) {
 }
 
 func TestRosettaFlag(t *testing.T) {
-	got, err := Select(mk(corpus["onlyintel-mac"]...), darwinARM, "")
+	got, err := Select(mk(corpus["onlyintel-mac"]...), darwinARM, Options{})
 	if err != nil || !got.Rosetta {
 		t.Fatalf("expected Rosetta selection, got %+v err=%v", got, err)
 	}
-	got, _ = Select(mk(corpus["bat"]...), darwinARM, "")
+	got, _ = Select(mk(corpus["bat"]...), darwinARM, Options{})
 	if got.Rosetta {
 		t.Error("native arm64 asset must not be flagged as Rosetta")
 	}
@@ -140,42 +140,42 @@ func TestRosettaFlag(t *testing.T) {
 
 func TestSelectErrors(t *testing.T) {
 	t.Run("no match for platform", func(t *testing.T) {
-		_, err := Select(mk(corpus["lazygit"]...), platform.Platform{OS: "freebsd", Arch: "amd64"}, "")
+		_, err := Select(mk(corpus["lazygit"]...), platform.Platform{OS: "freebsd", Arch: "amd64"}, Options{})
 		var nm *NoMatchError
 		if !errors.As(err, &nm) {
 			t.Fatalf("want NoMatchError, got %v", err)
 		}
 	})
 	t.Run("arch missing on linux", func(t *testing.T) {
-		_, err := Select(mk("tool-linux-amd64.tar.gz"), linuxARM, "")
+		_, err := Select(mk("tool-linux-amd64.tar.gz"), linuxARM, Options{})
 		var nm *NoMatchError
 		if !errors.As(err, &nm) {
 			t.Fatalf("want NoMatchError, got %v", err)
 		}
 	})
 	t.Run("source tarball is not a fallback", func(t *testing.T) {
-		_, err := Select(mk("tool-1.0.tar.gz", "tool-linux-amd64.tar.gz"), darwinARM, "")
+		_, err := Select(mk("tool-1.0.tar.gz", "tool-linux-amd64.tar.gz"), darwinARM, Options{})
 		var nm *NoMatchError
 		if !errors.As(err, &nm) {
 			t.Fatalf("source archive must not be picked, got %v", err)
 		}
 	})
 	t.Run("unsupported format reported", func(t *testing.T) {
-		_, err := Select(mk(corpus["xz-only"]...), linuxAMD, "")
+		_, err := Select(mk(corpus["zst-only"]...), linuxAMD, Options{})
 		var nm *NoMatchError
 		if !errors.As(err, &nm) || len(nm.Unsupported) != 1 {
-			t.Fatalf("want NoMatchError listing the .tar.xz, got %v", err)
+			t.Fatalf("want NoMatchError listing the .tar.zst, got %v", err)
 		}
 	})
 	t.Run("ambiguous tie", func(t *testing.T) {
-		_, err := Select(mk("tool-linux-amd64.tar.gz", "tool-linux-amd64.zip"), linuxAMD, "")
+		_, err := Select(mk("tool-linux-amd64.tar.gz", "other-linux-amd64.tar.gz"), linuxAMD, Options{})
 		var am *AmbiguousError
 		if !errors.As(err, &am) || len(am.Candidates) != 2 {
 			t.Fatalf("want AmbiguousError with 2 candidates, got %v", err)
 		}
 	})
 	t.Run("only ancillary files", func(t *testing.T) {
-		_, err := Select(mk("checksums.txt", "tool.sbom.json", "tool_1.0_amd64.deb"), linuxAMD, "")
+		_, err := Select(mk("checksums.txt", "tool.sbom.json", "tool_1.0_amd64.deb"), linuxAMD, Options{})
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -183,33 +183,63 @@ func TestSelectErrors(t *testing.T) {
 }
 
 func TestSingleOSlessAsset(t *testing.T) {
-	got, err := Select(mk("install-tool", "checksums.txt"), linuxAMD, "")
+	got, err := Select(mk("install-tool", "checksums.txt"), linuxAMD, Options{})
 	if err != nil || got.Asset.Name != "install-tool" {
 		t.Fatalf("got %+v err=%v", got, err)
 	}
 }
 
 func TestInstallerScriptNotSelected(t *testing.T) {
-	_, err := Select(mk("install.sh", "tool-linux-arm64.tar.gz"), linuxAMD, "")
+	_, err := Select(mk("install.sh", "tool-linux-arm64.tar.gz"), linuxAMD, Options{})
 	if err == nil {
 		t.Fatal("scripts and other-arch assets must not be selected")
 	}
 }
 
+func TestNameAndFormatBreakTies(t *testing.T) {
+	both := mk("tool-linux-amd64.tar.gz", "tool-linux-amd64.zip", "tool-windows-amd64.tar.gz", "tool-windows-amd64.zip")
+	if got, _ := Select(both, linuxAMD, Options{}); got.Asset.Name != "tool-linux-amd64.tar.gz" {
+		t.Errorf("unix prefers tar.gz: %s", got.Asset.Name)
+	}
+	if got, _ := Select(both, winAMD, Options{}); got.Asset.Name != "tool-windows-amd64.zip" {
+		t.Errorf("windows prefers zip: %s", got.Asset.Name)
+	}
+	sib := mk("kubectx_v1_linux_x86_64.tar.gz", "kubens_v1_linux_x86_64.tar.gz")
+	if got, _ := Select(sib, linuxAMD, Options{Name: "kubectx"}); got.Asset.Name != "kubectx_v1_linux_x86_64.tar.gz" {
+		t.Errorf("tool name breaks the tie: %s", got.Asset.Name)
+	}
+	if _, err := Select(sib, linuxAMD, Options{}); err == nil {
+		t.Error("without a name, siblings are ambiguous")
+	}
+	// A checksum or patch next to an archive Tuck cannot unpack is never
+	// taken for the binary.
+	for _, n := range []string{"tool-darwin-arm64.tar.zst.b3", "tool-darwin-arm64.from-1.0.bsdiff", "B3SUMS", "tool-darwin-arm64.dll"} {
+		if got, err := Select(mk(n, "tool-darwin-arm64.tar.zst"), darwinARM, Options{}); err == nil {
+			t.Errorf("%s was selected: %s", n, got.Asset.Name)
+		}
+	}
+	if got, _ := Select(mk("bun-linux-x64.zip", "bun-linux-x64-musl.zip", "bun-linux-x64-baseline.zip"), linuxAMD, Options{Name: "bun"}); got.Asset.Name != "bun-linux-x64.zip" {
+		t.Errorf("non-static musl and variant builds rank below the plain one: %s", got.Asset.Name)
+	}
+	if _, err := Select(mk("bun-linux-aarch64-android.zip"), linuxARM, Options{}); err == nil {
+		t.Error("an Android build is not a Linux build")
+	}
+}
+
 func TestGlobOverride(t *testing.T) {
-	got, err := Select(mk(corpus["bat"]...), linuxAMD, "*gnu.tar.gz")
+	got, err := Select(mk(corpus["bat"]...), linuxAMD, Options{Glob: "*gnu.tar.gz"})
 	var am *AmbiguousError
 	if !errors.As(err, &am) {
 		t.Fatalf("glob matching several should be ambiguous, got %+v %v", got, err)
 	}
-	got, err = Select(mk(corpus["bat"]...), linuxAMD, "bat-v0.24.0-x86_64-unknown-linux-gnu.tar.gz")
+	got, err = Select(mk(corpus["bat"]...), linuxAMD, Options{Glob: "bat-v0.24.0-x86_64-unknown-linux-gnu.tar.gz"})
 	if err != nil || got.Asset.Name != "bat-v0.24.0-x86_64-unknown-linux-gnu.tar.gz" {
 		t.Fatalf("exact glob failed: %+v %v", got, err)
 	}
-	if _, err = Select(mk(corpus["bat"]...), linuxAMD, "nothing*"); err == nil {
+	if _, err = Select(mk(corpus["bat"]...), linuxAMD, Options{Glob: "nothing*"}); err == nil {
 		t.Fatal("expected no match")
 	}
-	if _, err = Select(mk("a"), linuxAMD, "["); err == nil {
+	if _, err = Select(mk("a"), linuxAMD, Options{Glob: "["}); err == nil {
 		t.Fatal("expected bad pattern error")
 	}
 }

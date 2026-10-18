@@ -1,0 +1,380 @@
+{
+ "BurntSushi/ripgrep": {
+  "darwin-arm64": "ripgrep-15.2.0-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "ripgrep-15.2.0-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "ripgrep-15.2.0-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "ripgrep-15.2.0-x86_64-pc-windows-msvc.zip"
+ },
+ "ClementTsang/bottom": {
+  "darwin-arm64": "bottom_aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "bottom_x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "bottom_aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "bottom_x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "bottom_x86_64-pc-windows-msvc.zip"
+ },
+ "FiloSottile/age": {
+  "darwin-arm64": "age-v1.3.2-darwin-arm64.tar.gz",
+  "darwin-x64": "age-v1.3.2-darwin-amd64.tar.gz",
+  "linux-arm64": "age-v1.3.2-linux-arm64.tar.gz",
+  "linux-x64": "age-v1.3.2-linux-amd64.tar.gz",
+  "windows-x64": "age-v1.3.2-windows-amd64.zip"
+ },
+ "ahmetb/kubectx": {
+  "darwin-arm64": "kubectx_v0.11.0_darwin_arm64.tar.gz",
+  "darwin-x64": "kubectx_v0.11.0_darwin_x86_64.tar.gz",
+  "linux-arm64": "kubectx_v0.11.0_linux_arm64.tar.gz",
+  "linux-x64": "kubectx_v0.11.0_linux_x86_64.tar.gz",
+  "windows-x64": "kubectx_v0.11.0_windows_x86_64.zip"
+ },
+ "ajeetdsouza/zoxide": {
+  "darwin-arm64": "zoxide-0.10.0-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "zoxide-0.10.0-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "zoxide-0.10.0-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "zoxide-0.10.0-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "zoxide-0.10.0-x86_64-pc-windows-msvc.zip"
+ },
+ "anchore/syft": {
+  "darwin-arm64": "syft_1.54.1_darwin_arm64.tar.gz",
+  "darwin-x64": "syft_1.54.1_darwin_amd64.tar.gz",
+  "linux-arm64": "syft_1.54.1_linux_arm64.tar.gz",
+  "linux-x64": "syft_1.54.1_linux_amd64.tar.gz",
+  "windows-x64": "syft_1.54.1_windows_amd64.zip"
+ },
+ "aquasecurity/trivy": {
+  "darwin-arm64": "trivy_0.76.0_macOS-ARM64.tar.gz",
+  "darwin-x64": "trivy_0.76.0_macOS-64bit.tar.gz",
+  "linux-arm64": "trivy_0.76.0_Linux-ARM64.tar.gz",
+  "linux-x64": "trivy_0.76.0_Linux-64bit.tar.gz",
+  "windows-x64": "trivy_0.76.0_windows-64bit.zip"
+ },
+ "astral-sh/ruff": {
+  "darwin-arm64": "ruff-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "ruff-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "ruff-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "ruff-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "ruff-x86_64-pc-windows-msvc.zip"
+ },
+ "astral-sh/uv": {
+  "darwin-arm64": "uv-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "uv-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "uv-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "uv-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "uv-x86_64-pc-windows-msvc.zip"
+ },
+ "bootandy/dust": {
+  "darwin-arm64": "dust-v1.2.6-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "dust-v1.2.6-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "dust-v1.2.6-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "dust-v1.2.6-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "dust-v1.2.6-x86_64-pc-windows-msvc.zip"
+ },
+ "caddyserver/caddy": {
+  "darwin-arm64": "caddy_2.11.7_mac_arm64.tar.gz",
+  "darwin-x64": "caddy_2.11.7_mac_amd64.tar.gz",
+  "linux-arm64": "caddy_2.11.7_linux_arm64.tar.gz",
+  "linux-x64": "caddy_2.11.7_linux_amd64.tar.gz",
+  "windows-x64": "caddy_2.11.7_windows_amd64.zip"
+ },
+ "casey/just": {
+  "darwin-arm64": "just-1.59.0-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "just-1.59.0-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "just-1.59.0-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "just-1.59.0-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "just-1.59.0-x86_64-pc-windows-msvc.zip"
+ },
+ "charmbracelet/glow": {
+  "darwin-arm64": "glow_3.0.0_Darwin_arm64.tar.gz",
+  "darwin-x64": "glow_3.0.0_Darwin_x86_64.tar.gz",
+  "linux-arm64": "glow_3.0.0_Linux_arm64.tar.gz",
+  "linux-x64": "glow_3.0.0_Linux_x86_64.tar.gz",
+  "windows-x64": "glow_3.0.0_Windows_x86_64.zip"
+ },
+ "charmbracelet/gum": {
+  "darwin-arm64": "gum_2.0.2_Darwin_arm64.tar.gz",
+  "darwin-x64": "gum_2.0.2_Darwin_x86_64.tar.gz",
+  "linux-arm64": "gum_2.0.2_Linux_arm64.tar.gz",
+  "linux-x64": "gum_2.0.2_Linux_x86_64.tar.gz",
+  "windows-x64": "gum_2.0.2_Windows_x86_64.zip"
+ },
+ "cli/cli": {
+  "darwin-arm64": "gh_2.102.0_macOS_arm64.zip",
+  "darwin-x64": "gh_2.102.0_macOS_amd64.zip",
+  "linux-arm64": "gh_2.102.0_linux_arm64.tar.gz",
+  "linux-x64": "gh_2.102.0_linux_amd64.tar.gz",
+  "windows-x64": "gh_2.102.0_windows_amd64.zip"
+ },
+ "dandavison/delta": {
+  "darwin-arm64": "delta-0.20.1-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "\u003cno match\u003e",
+  "linux-arm64": "delta-0.20.1-aarch64-unknown-linux-gnu.tar.gz",
+  "linux-x64": "delta-0.20.1-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "delta-0.20.1-x86_64-pc-windows-msvc.zip"
+ },
+ "denoland/deno": {
+  "darwin-arm64": "deno-aarch64-apple-darwin.zip",
+  "darwin-x64": "deno-x86_64-apple-darwin.zip",
+  "linux-arm64": "deno-aarch64-unknown-linux-gnu.zip",
+  "linux-x64": "deno-x86_64-unknown-linux-gnu.zip",
+  "windows-x64": "deno-x86_64-pc-windows-msvc.zip"
+ },
+ "derailed/k9s": {
+  "darwin-arm64": "k9s_Darwin_arm64.tar.gz",
+  "darwin-x64": "k9s_Darwin_amd64.tar.gz",
+  "linux-arm64": "k9s_Linux_arm64.tar.gz",
+  "linux-x64": "k9s_Linux_amd64.tar.gz",
+  "windows-x64": "k9s_Windows_amd64.zip"
+ },
+ "direnv/direnv": {
+  "darwin-arm64": "direnv.darwin-arm64",
+  "darwin-x64": "direnv.darwin-amd64",
+  "linux-arm64": "direnv.linux-arm64",
+  "linux-x64": "direnv.linux-amd64",
+  "windows-x64": "direnv.windows-amd64.exe"
+ },
+ "dundee/gdu": {
+  "darwin-arm64": "gdu_darwin_arm64.tgz",
+  "darwin-x64": "gdu_darwin_amd64.tgz",
+  "linux-arm64": "gdu_linux_arm64.tgz",
+  "linux-x64": "gdu_linux_amd64_static.tgz",
+  "windows-x64": "gdu_windows_amd64.exe.zip"
+ },
+ "eza-community/eza": {
+  "darwin-arm64": "\u003cno match\u003e",
+  "darwin-x64": "\u003cno match\u003e",
+  "linux-arm64": "eza_aarch64-unknown-linux-gnu.tar.gz",
+  "linux-x64": "eza_x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "eza.exe_x86_64-pc-windows-gnu.zip"
+ },
+ "getsops/sops": {
+  "darwin-arm64": "sops-v3.13.3.darwin.arm64",
+  "darwin-x64": "sops-v3.13.3.darwin.amd64",
+  "linux-arm64": "sops-v3.13.3.linux.arm64",
+  "linux-x64": "sops-v3.13.3.linux.amd64",
+  "windows-x64": "sops-v3.13.3.amd64.exe"
+ },
+ "gitleaks/gitleaks": {
+  "darwin-arm64": "gitleaks_8.30.1_darwin_arm64.tar.gz",
+  "darwin-x64": "gitleaks_8.30.1_darwin_x64.tar.gz",
+  "linux-arm64": "gitleaks_8.30.1_linux_arm64.tar.gz",
+  "linux-x64": "gitleaks_8.30.1_linux_x64.tar.gz",
+  "windows-x64": "gitleaks_8.30.1_windows_x64.zip"
+ },
+ "gitui-org/gitui": {
+  "darwin-arm64": "gitui-mac.tar.gz",
+  "darwin-x64": "gitui-mac.tar.gz",
+  "linux-arm64": "gitui-linux-aarch64.tar.gz",
+  "linux-x64": "gitui-linux-x86_64.tar.gz",
+  "windows-x64": "gitui-win.tar.gz"
+ },
+ "golangci/golangci-lint": {
+  "darwin-arm64": "golangci-lint-2.15.0-darwin-arm64.tar.gz",
+  "darwin-x64": "golangci-lint-2.15.0-darwin-amd64.tar.gz",
+  "linux-arm64": "golangci-lint-2.15.0-linux-arm64.tar.gz",
+  "linux-x64": "golangci-lint-2.15.0-linux-amd64.tar.gz",
+  "windows-x64": "golangci-lint-2.15.0-windows-amd64.zip"
+ },
+ "goreleaser/goreleaser": {
+  "darwin-arm64": "goreleaser_Darwin_arm64.tar.gz",
+  "darwin-x64": "goreleaser_Darwin_x86_64.tar.gz",
+  "linux-arm64": "goreleaser_Linux_arm64.tar.gz",
+  "linux-x64": "goreleaser_Linux_x86_64.tar.gz",
+  "windows-x64": "goreleaser_Windows_x86_64.zip"
+ },
+ "hadolint/hadolint": {
+  "darwin-arm64": "hadolint-macos-arm64",
+  "darwin-x64": "hadolint-macos-x86_64",
+  "linux-arm64": "hadolint-linux-arm64",
+  "linux-x64": "hadolint-linux-x86_64",
+  "windows-x64": "hadolint-windows-x86_64.exe"
+ },
+ "helix-editor/helix": {
+  "darwin-arm64": "helix-25.07.1-aarch64-macos.tar.xz",
+  "darwin-x64": "helix-25.07.1-x86_64-macos.tar.xz",
+  "linux-arm64": "helix-25.07.1-aarch64-linux.tar.xz",
+  "linux-x64": "helix-25.07.1-x86_64-linux.tar.xz",
+  "windows-x64": "helix-25.07.1-x86_64-windows.zip"
+ },
+ "jdx/mise": {
+  "darwin-arm64": "mise-v2026.10.13-macos-arm64.tar.gz",
+  "darwin-x64": "mise-v2026.10.13-macos-x64.tar.gz",
+  "linux-arm64": "mise-v2026.10.13-linux-arm64.tar.gz",
+  "linux-x64": "mise-v2026.10.13-linux-x64.tar.gz",
+  "windows-x64": "mise-v2026.10.13-windows-x64.zip"
+ },
+ "jesseduffield/lazygit": {
+  "darwin-arm64": "lazygit_0.66.2_darwin_arm64.tar.gz",
+  "darwin-x64": "lazygit_0.66.2_darwin_x86_64.tar.gz",
+  "linux-arm64": "lazygit_0.66.2_linux_arm64.tar.gz",
+  "linux-x64": "lazygit_0.66.2_linux_x86_64.tar.gz",
+  "windows-x64": "lazygit_0.66.2_windows_x86_64.zip"
+ },
+ "jqlang/jq": {
+  "darwin-arm64": "jq-macos-arm64",
+  "darwin-x64": "jq-macos-amd64",
+  "linux-arm64": "jq-linux-arm64",
+  "linux-x64": "jq-linux-amd64",
+  "windows-x64": "jq-windows-amd64.exe"
+ },
+ "junegunn/fzf": {
+  "darwin-arm64": "fzf-0.74.5-darwin_arm64.tar.gz",
+  "darwin-x64": "fzf-0.74.5-darwin_amd64.tar.gz",
+  "linux-arm64": "fzf-0.74.5-linux_arm64.tar.gz",
+  "linux-x64": "fzf-0.74.5-linux_amd64.tar.gz",
+  "windows-x64": "fzf-0.74.5-windows_amd64.zip"
+ },
+ "koalaman/shellcheck": {
+  "darwin-arm64": "shellcheck-v0.11.0.darwin.aarch64.tar.gz",
+  "darwin-x64": "shellcheck-v0.11.0.darwin.x86_64.tar.gz",
+  "linux-arm64": "shellcheck-v0.11.0.linux.aarch64.tar.gz",
+  "linux-x64": "shellcheck-v0.11.0.linux.x86_64.tar.gz",
+  "windows-x64": "\u003cno match\u003e"
+ },
+ "kubernetes-sigs/kind": {
+  "darwin-arm64": "kind-darwin-arm64",
+  "darwin-x64": "kind-darwin-amd64",
+  "linux-arm64": "kind-linux-arm64",
+  "linux-x64": "kind-linux-amd64",
+  "windows-x64": "kind-windows-amd64"
+ },
+ "mikefarah/yq": {
+  "darwin-arm64": "yq_darwin_arm64.tar.gz",
+  "darwin-x64": "yq_darwin_amd64.tar.gz",
+  "linux-arm64": "yq_linux_arm64.tar.gz",
+  "linux-x64": "yq_linux_amd64.tar.gz",
+  "windows-x64": "yq_windows_amd64.zip"
+ },
+ "muesli/duf": {
+  "darwin-arm64": "duf_0.9.1_darwin_arm64.tar.gz",
+  "darwin-x64": "duf_0.9.1_darwin_x86_64.tar.gz",
+  "linux-arm64": "duf_0.9.1_linux_arm64.tar.gz",
+  "linux-x64": "duf_0.9.1_linux_x86_64.tar.gz",
+  "windows-x64": "duf_0.9.1_windows_x86_64.zip"
+ },
+ "mvdan/sh": {
+  "darwin-arm64": "shfmt_v3.14.1_darwin_arm64",
+  "darwin-x64": "shfmt_v3.14.1_darwin_amd64",
+  "linux-arm64": "shfmt_v3.14.1_linux_arm64",
+  "linux-x64": "shfmt_v3.14.1_linux_amd64",
+  "windows-x64": "shfmt_v3.14.1_windows_amd64.exe"
+ },
+ "nektos/act": {
+  "darwin-arm64": "act_Darwin_arm64.tar.gz",
+  "darwin-x64": "act_Darwin_x86_64.tar.gz",
+  "linux-arm64": "act_Linux_arm64.tar.gz",
+  "linux-x64": "act_Linux_x86_64.tar.gz",
+  "windows-x64": "act_Windows_x86_64.zip"
+ },
+ "neovim/neovim": {
+  "darwin-arm64": "nvim-macos-arm64.tar.gz",
+  "darwin-x64": "nvim-macos-x86_64.tar.gz",
+  "linux-arm64": "nvim-linux-arm64.tar.gz",
+  "linux-x64": "nvim-linux-x86_64.tar.gz",
+  "windows-x64": "nvim-win64.zip"
+ },
+ "oven-sh/bun": {
+  "darwin-arm64": "bun-darwin-aarch64.zip",
+  "darwin-x64": "bun-darwin-x64.zip",
+  "linux-arm64": "bun-linux-aarch64.zip",
+  "linux-x64": "bun-linux-x64.zip",
+  "windows-x64": "bun-windows-x64.zip"
+ },
+ "rclone/rclone": {
+  "darwin-arm64": "rclone-v1.75.2-osx-arm64.zip",
+  "darwin-x64": "rclone-v1.75.2-osx-amd64.zip",
+  "linux-arm64": "rclone-v1.75.2-linux-arm64.zip",
+  "linux-x64": "rclone-v1.75.2-linux-amd64.zip",
+  "windows-x64": "rclone-v1.75.2-windows-amd64.zip"
+ },
+ "restic/restic": {
+  "darwin-arm64": "restic_0.19.1_darwin_arm64.bz2",
+  "darwin-x64": "restic_0.19.1_darwin_amd64.bz2",
+  "linux-arm64": "restic_0.19.1_linux_arm64.bz2",
+  "linux-x64": "restic_0.19.1_linux_amd64.bz2",
+  "windows-x64": "restic_0.19.1_windows_amd64.zip"
+ },
+ "rhysd/actionlint": {
+  "darwin-arm64": "actionlint_1.7.12_darwin_arm64.tar.gz",
+  "darwin-x64": "actionlint_1.7.12_darwin_amd64.tar.gz",
+  "linux-arm64": "actionlint_1.7.12_linux_arm64.tar.gz",
+  "linux-x64": "actionlint_1.7.12_linux_amd64.tar.gz",
+  "windows-x64": "actionlint_1.7.12_windows_amd64.zip"
+ },
+ "sharkdp/bat": {
+  "darwin-arm64": "bat-v0.26.1-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "bat-v0.26.1-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "bat-v0.26.1-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "bat-v0.26.1-x86_64-pc-windows-msvc.zip"
+ },
+ "sharkdp/fd": {
+  "darwin-arm64": "fd-v10.5.0-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "fd-v10.5.0-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "fd-v10.5.0-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "fd-v10.5.0-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "fd-v10.5.0-x86_64-pc-windows-msvc.zip"
+ },
+ "sharkdp/hyperfine": {
+  "darwin-arm64": "hyperfine-v2.0.0-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "hyperfine-v2.0.0-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "hyperfine-v2.0.0-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "hyperfine-v2.0.0-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "hyperfine-v2.0.0-x86_64-pc-windows-msvc.zip"
+ },
+ "sigstore/cosign": {
+  "darwin-arm64": "cosign-darwin-arm64",
+  "darwin-x64": "cosign-darwin-amd64",
+  "linux-arm64": "cosign-linux-arm64",
+  "linux-x64": "cosign-linux-amd64",
+  "windows-x64": "cosign-windows-amd64.exe"
+ },
+ "starship/starship": {
+  "darwin-arm64": "starship-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "starship-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "starship-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "starship-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "starship-x86_64-pc-windows-msvc.zip"
+ },
+ "stern/stern": {
+  "darwin-arm64": "stern_1.34.0_darwin_arm64.tar.gz",
+  "darwin-x64": "stern_1.34.0_darwin_amd64.tar.gz",
+  "linux-arm64": "stern_1.34.0_linux_arm64.tar.gz",
+  "linux-x64": "stern_1.34.0_linux_amd64.tar.gz",
+  "windows-x64": "stern_1.34.0_windows_amd64.zip"
+ },
+ "sxyazi/yazi": {
+  "darwin-arm64": "yazi-aarch64-apple-darwin.zip",
+  "darwin-x64": "yazi-x86_64-apple-darwin.zip",
+  "linux-arm64": "yazi-aarch64-unknown-linux-musl.zip",
+  "linux-x64": "yazi-x86_64-unknown-linux-musl.zip",
+  "windows-x64": "yazi-x86_64-pc-windows-msvc.zip"
+ },
+ "tamasfe/taplo": {
+  "darwin-arm64": "taplo-darwin-aarch64.gz",
+  "darwin-x64": "taplo-darwin-x86_64.gz",
+  "linux-arm64": "taplo-linux-aarch64.gz",
+  "linux-x64": "taplo-linux-x86_64.gz",
+  "windows-x64": "taplo-windows-x86_64.zip"
+ },
+ "wagoodman/dive": {
+  "darwin-arm64": "dive_0.13.1_darwin_arm64.tar.gz",
+  "darwin-x64": "dive_0.13.1_darwin_amd64.tar.gz",
+  "linux-arm64": "dive_0.13.1_linux_arm64.tar.gz",
+  "linux-x64": "dive_0.13.1_linux_amd64.tar.gz",
+  "windows-x64": "dive_0.13.1_windows_amd64.zip"
+ },
+ "watchexec/watchexec": {
+  "darwin-arm64": "watchexec-2.8.0-aarch64-apple-darwin.tar.xz",
+  "darwin-x64": "watchexec-2.8.0-x86_64-apple-darwin.tar.xz",
+  "linux-arm64": "watchexec-2.8.0-aarch64-unknown-linux-musl.tar.xz",
+  "linux-x64": "watchexec-2.8.0-x86_64-unknown-linux-musl.tar.xz",
+  "windows-x64": "watchexec-2.8.0-x86_64-pc-windows-msvc.zip"
+ },
+ "zellij-org/zellij": {
+  "darwin-arm64": "zellij-aarch64-apple-darwin.tar.gz",
+  "darwin-x64": "zellij-x86_64-apple-darwin.tar.gz",
+  "linux-arm64": "zellij-aarch64-unknown-linux-musl.tar.gz",
+  "linux-x64": "zellij-x86_64-unknown-linux-musl.tar.gz",
+  "windows-x64": "zellij-x86_64-pc-windows-msvc.zip"
+ }
+}

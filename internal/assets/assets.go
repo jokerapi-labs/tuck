@@ -45,18 +45,28 @@ func (e *AmbiguousError) Error() string {
 	return "several release assets match equally well: " + strings.Join(e.Candidates, ", ") + "; use --asset <glob> to choose one"
 }
 
-// Select chooses the best asset for p. glob, if non-empty, restricts the
-// candidates to names matching it (path.Match syntax) and skips heuristics
-// that reject assets as non-binaries.
-func Select(all []provider.Asset, p platform.Platform, glob string) (Selection, error) {
-	if glob != "" {
-		return selectGlob(all, p, glob)
+// Options tune Select.
+type Options struct {
+	// Glob, if set, restricts the candidates to names matching it
+	// (path.Match syntax) and skips the heuristics that reject assets as
+	// non-binaries.
+	Glob string
+	// Name is the tool's name (usually the repository name). Among
+	// otherwise equal assets, ones that name only this tool win, so a
+	// release that ships "kubectx" and "kubens" archives installs kubectx.
+	Name string
+}
+
+// Select chooses the best asset for p.
+func Select(all []provider.Asset, p platform.Platform, o Options) (Selection, error) {
+	if o.Glob != "" {
+		return selectGlob(all, p, o.Glob)
 	}
 	var cands []scored
 	var unsupported, names []string
 	for _, a := range all {
 		names = append(names, a.Name)
-		f := classify(a.Name)
+		f := classify(a.Name, o.Name)
 		if f.ancillary || f.nonPortable {
 			continue
 		}
@@ -92,7 +102,7 @@ func Select(all []provider.Asset, p platform.Platform, glob string) (Selection, 
 		if s == 0 {
 			continue // names another architecture
 		}
-		c.score = s + c.f.bonus(p)
+		c.score = s*10 + c.f.bonus(p)
 		best = append(best, c)
 	}
 	if len(best) == 0 {
@@ -150,6 +160,9 @@ type scored struct {
 type facts struct {
 	oses, arches map[string]bool
 	libc         string // musl, gnu, msvc, ""
+	static       bool   // a static Linux build: Rust's *-linux-musl, or "static"
+	legacy       int    // legacy spellings (osx, linux64, win64) next to modern ones
+	extra        int    // name tokens that are neither the tool, a version, nor a platform
 	ext          string
 	supported    bool // Tuck can extract it
 	ancillary    bool // checksum/signature/sbom/etc
@@ -157,17 +170,19 @@ type facts struct {
 }
 
 var ancillarySuffixes = []string{
-	".sha256", ".sha256sum", ".sha512", ".sha1", ".md5", ".sig", ".asc", ".pem", ".crt", ".pub",
+	".sha256", ".sha256sum", ".sha512", ".sha512sum", ".sha384", ".sha224", ".sha1", ".sha1sum", ".md5", ".md5sum",
+	".b2", ".b3", ".blake2", ".blake3", ".sig", ".asc", ".pem", ".crt", ".cert", ".pub", ".key", ".gpg",
 	".sbom", ".spdx", ".spdx.json", ".cdx.json", ".intoto.jsonl", ".sigstore", ".sigstore.json", ".bundle",
-	".minisig", ".json", ".txt", ".md", ".sum", ".yml", ".yaml", ".toml", ".html", ".pdf", ".sh.sig",
+	".minisig", ".json", ".txt", ".md", ".sum", ".sums", ".yml", ".yaml", ".toml", ".html", ".pdf", ".sh.sig",
+	".bsdiff", ".patch", ".diff", ".zsync", ".d.ts",
 }
 
-var nonPortableSuffixes = []string{".deb", ".rpm", ".apk", ".msi", ".pkg", ".dmg", ".appimage", ".snap", ".nupkg", ".flatpak", ".msix"}
+var nonPortableSuffixes = []string{".deb", ".rpm", ".apk", ".msi", ".pkg", ".dmg", ".appimage", ".snap", ".nupkg", ".flatpak", ".msix", ".vsix"}
 
 // archive formats Tuck can unpack, longest first.
-var supportedExts = []string{".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar", ".zip", ".gz", ".exe"}
+var supportedExts = []string{".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar", ".zip", ".gz", ".bz2", ".xz", ".exe"}
 
-var unsupportedExts = []string{".tar.xz", ".txz", ".tar.zst", ".tzst", ".7z", ".xz", ".zst", ".rar"}
+var unsupportedExts = []string{".tar.zst", ".tzst", ".7z", ".zst", ".rar"}
 
 var tokenMap = map[string][]string{
 	"darwin": {"darwin"}, "macos": {"darwin"}, "osx": {"darwin"}, "mac": {"darwin"}, "macosx": {"darwin"},
@@ -177,18 +192,25 @@ var tokenMap = map[string][]string{
 	"linux64": {"linux", "amd64"}, "linux32": {"linux", "386"},
 	"win64": {"windows", "amd64"}, "win32": {"windows", "386"},
 	"macos64": {"darwin", "amd64"}, "osx64": {"darwin", "amd64"},
-	"amd64": {"amd64"}, "x64": {"amd64"}, "x8664": {"amd64"},
+	"amd64": {"amd64"}, "x64": {"amd64"}, "x8664": {"amd64"}, "64bit": {"amd64"},
 	"arm64": {"arm64"}, "aarch64": {"arm64"}, "armv8": {"arm64"}, "armv8l": {"arm64"},
-	"386": {"386"}, "i386": {"386"}, "i686": {"386"}, "x86": {"386"}, "ia32": {"386"},
+	"386": {"386"}, "i386": {"386"}, "i686": {"386"}, "x86": {"386"}, "ia32": {"386"}, "32bit": {"386"},
 	"arm": {"armhf"}, "armv7": {"armhf"}, "armv7l": {"armhf"}, "armv6": {"armhf"}, "armhf": {"armhf"},
 	"armv5": {"armhf"}, "gnueabihf": {"armhf", "gnu"}, "musleabihf": {"armhf", "musl"}, "gnueabi": {"armhf", "gnu"},
 	"universal": {"universal"}, "universal2": {"universal"}, "all": {"universal"},
 	"ppc64le": {"ppc64le"}, "ppc64": {"ppc64"}, "s390x": {"s390x"}, "riscv64": {"riscv64"},
 	"mips": {"mips"}, "mipsle": {"mipsle"}, "mips64": {"mips64"}, "mips64le": {"mips64le"}, "loong64": {"loong64"},
-	"musl": {"musl"}, "gnu": {"gnu"}, "msvc": {"msvc"},
+	"musl": {"musl"}, "gnu": {"gnu"}, "msvc": {"msvc"}, "static": {"static"},
 }
 
-func classify(name string) facts {
+// legacyTokens are older spellings that releases often publish alongside a
+// modern name for the same build (jq-osx-amd64 next to jq-macos-amd64).
+var legacyTokens = map[string]bool{"osx": true, "osx64": true, "macos64": true, "linux64": true, "linux32": true, "win64": true, "win32": true}
+
+// neutralTokens say nothing about which build an asset is.
+var neutralTokens = map[string]bool{"unknown": true, "pc": true, "apple": true, "bin": true, "release": true, "exe": true}
+
+func classify(name, tool string) facts {
 	f := facts{oses: map[string]bool{}, arches: map[string]bool{}}
 	lower := strings.ToLower(name)
 
@@ -204,8 +226,8 @@ func classify(name string) facts {
 			return f
 		}
 	}
-	if strings.Contains(lower, "checksum") || strings.Contains(lower, "sha256sum") || strings.Contains(lower, "sbom") {
-		f.ancillary = true
+	if strings.Contains(lower, "checksum") || strings.Contains(lower, "sums") || strings.Contains(lower, "sha256sum") || strings.Contains(lower, "sbom") {
+		f.ancillary = true // checksums.txt, SHA256SUMS, B3SUMS, SHASUMS256.txt
 		return f
 	}
 
@@ -239,17 +261,40 @@ func classify(name string) facts {
 	tokens := strings.FieldsFunc(norm, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
 	})
+	toolTokens := map[string]bool{}
+	for _, t := range strings.FieldsFunc(strings.ToLower(tool), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	}) {
+		toolTokens[t] = true
+	}
 	for _, t := range tokens {
-		for _, m := range tokenMap[t] {
+		ms, known := tokenMap[t]
+		if legacyTokens[t] {
+			f.legacy++
+		}
+		if !known && !toolTokens[t] && !neutralTokens[t] && !versionToken(t) {
+			f.extra++
+		}
+		for _, m := range ms {
 			switch m {
 			case "darwin", "linux", "windows", "freebsd", "openbsd", "netbsd", "android", "solaris", "illumos":
 				f.oses[m] = true
 			case "musl", "gnu", "msvc":
 				f.libc = m
+			case "static":
+				f.static = true
 			default:
 				f.arches[m] = true
 			}
 		}
+	}
+	// Rust's x86_64-unknown-linux-musl target links statically; other
+	// "musl" builds (bun-linux-x64-musl) are usually for Alpine only.
+	if f.libc == "musl" && strings.Contains(norm, "linux-musl") {
+		f.static = true
+	}
+	if f.oses["android"] {
+		delete(f.oses, "linux") // bun-linux-aarch64-android needs Android's libc
 	}
 	if f.ext == ".exe" && len(f.oses) == 0 {
 		f.oses["windows"] = true
@@ -257,24 +302,42 @@ func classify(name string) facts {
 	return f
 }
 
-// looksLikeFileWithExt reports whether the name ends in something that is
-// clearly not an executable: a dotted suffix of letters (".dll", ".so"), as
-// opposed to a version fragment like "1.7.1" or no dot at all.
+// versionToken reports whether t is a version fragment: 1, 14, v2, rc1.
+func versionToken(t string) bool {
+	t = strings.TrimPrefix(t, "v")
+	for _, p := range []string{"rc", "beta", "alpha"} {
+		t = strings.TrimPrefix(t, p)
+	}
+	if t == "" {
+		return false
+	}
+	for _, r := range t {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// looksLikeFileWithExt reports whether the name ends in a file extension
+// (".dll", ".so", ".b3"), as opposed to no dot at all, a version fragment
+// ("jq-1.7.1") or a platform ("sops-v3.9.0.darwin.arm64", "direnv.linux-amd64").
+// Anything that might be a file extension is not taken for an executable.
 func looksLikeFileWithExt(lower string) bool {
 	i := strings.LastIndex(lower, ".")
-	if i < 0 {
+	if i < 0 || i == len(lower)-1 {
 		return false
 	}
 	ext := lower[i+1:]
-	if ext == "" {
-		return false
+	if ext[0] >= '0' && ext[0] <= '9' {
+		return false // version-ish
 	}
-	for _, r := range ext {
-		if r >= '0' && r <= '9' {
-			return false // version-ish: jq-1.7.1, tool-v2
+	for _, t := range strings.FieldsFunc(ext, func(r rune) bool { return r == '-' || r == '_' }) {
+		if _, ok := tokenMap[strings.ReplaceAll(t, "x86_64", "x8664")]; ok || t == "x86_64" {
+			return false // a platform, not a file type
 		}
 	}
-	return len(ext) <= 5
+	return true
 }
 
 func (f facts) osFit(p platform.Platform) bool {
@@ -306,27 +369,38 @@ func (f facts) rosettaFor(p platform.Platform) bool {
 	return p.OS == "darwin" && p.Arch == "arm64" && f.arches["amd64"] && !f.arches["arm64"] && !f.arches["universal"]
 }
 
+// bonus ranks assets that fit equally well by architecture. Architecture
+// fit is scaled by 10 in Select, so these never outweigh it.
 func (f facts) bonus(p platform.Platform) int {
 	b := 0
 	switch f.ext {
-	case ".tar.gz", ".tgz", ".zip", ".tar.bz2", ".tbz2":
+	case ".tar.gz", ".tgz", ".zip", ".tar.bz2", ".tbz2", ".tar.xz", ".txz":
 		b += 5
+	}
+	// The platform's native archive format wins a tie when a build is
+	// published in several (stern: tar.gz and zip; shellcheck: tar.gz and tar.xz).
+	if p.OS == "windows" && f.ext == ".zip" || p.OS != "windows" && (f.ext == ".tar.gz" || f.ext == ".tgz") {
+		b++
 	}
 	if len(f.oses) > 0 {
 		b += 3 // naming the OS explicitly beats not naming it
 	}
 	switch p.OS {
 	case "linux":
-		switch f.libc {
-		case "musl":
-			b += 4 // static, runs on any distro
-		case "gnu":
+		switch {
+		case f.static:
+			b += 4 // runs on any distribution
+		case f.libc == "gnu":
 			b += 2
+		case f.libc == "musl":
+			b-- // dynamically linked against musl: Alpine and friends only
 		}
 	case "windows":
 		if f.libc == "msvc" {
 			b += 2
 		}
 	}
+	b -= f.legacy
+	b -= 2 * f.extra // kubens, denort, zellij-no-web, cosign-...-pivkey, bun-...-profile
 	return b
 }

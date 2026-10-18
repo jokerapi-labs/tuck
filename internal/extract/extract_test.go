@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ulikunitz/xz"
 )
 
 type entry struct {
@@ -236,5 +238,84 @@ func TestWindowsNameRules(t *testing.T) {
 	w.windows = false
 	if _, err := w.target("dir/ab:c"); err != nil {
 		t.Errorf("colons are fine outside Windows: %v", err)
+	}
+}
+
+func writeTmp(t *testing.T, name string, b []byte) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestXZAndBzip2(t *testing.T) {
+	// .tar.xz: re-compress a tar stream with xz.
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	tw.WriteHeader(&tar.Header{Name: "tool-1.0/tool", Mode: 0o755, Size: 5, Typeflag: tar.TypeReg})
+	tw.Write([]byte("hello"))
+	tw.Close()
+	var xzBuf bytes.Buffer
+	xw, err := xz.NewWriter(&xzBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xw.Write(tarBuf.Bytes())
+	xw.Close()
+	dest := t.TempDir()
+	if err := Extract(writeTmp(t, "a.tar.xz", xzBuf.Bytes()), "tool-1.0-x86_64-linux.tar.xz", dest, Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "tool-1.0", "tool")); string(b) != "hello" {
+		t.Errorf("tar.xz content %q", b)
+	}
+
+	// A single xz-compressed binary keeps its name minus the suffix.
+	var one bytes.Buffer
+	xw, _ = xz.NewWriter(&one)
+	xw.Write([]byte("binary"))
+	xw.Close()
+	dest = t.TempDir()
+	if err := Extract(writeTmp(t, "b.xz", one.Bytes()), "tool_linux_amd64.xz", dest, Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "tool_linux_amd64")); string(b) != "binary" {
+		t.Errorf("xz content %q", b)
+	}
+
+	// restic-style .bz2 single binary (bzip2 stream of "hi\n", made with Python's bz2 module).
+	bz := []byte{0x42, 0x5a, 0x68, 0x39, 0x31, 0x41, 0x59, 0x26, 0x53, 0x59, 0x1d, 0x5e, 0x59, 0xd5, 0x00, 0x00, 0x00, 0xc1, 0x00, 0x00, 0x10, 0x00, 0x60, 0x20, 0x00, 0x21, 0x98, 0x19, 0x84, 0x61, 0x77, 0x24, 0x53, 0x85, 0x09, 0x01, 0xd5, 0xe5, 0x9d, 0x50}
+	dest = t.TempDir()
+	if err := Extract(writeTmp(t, "c.bz2", bz), "restic_0.1_linux_amd64.bz2", dest, Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "restic_0.1_linux_amd64")); string(b) != "hi\n" {
+		t.Errorf("bz2 content %q", b)
+	}
+
+	// Decompression is bounded like any archive.
+	var bomb bytes.Buffer
+	xw, _ = xz.NewWriter(&bomb)
+	xw.Write(bytes.Repeat([]byte{0}, 1<<20))
+	xw.Close()
+	err = Extract(writeTmp(t, "d.xz", bomb.Bytes()), "big.xz", t.TempDir(), Limits{MaxTotalBytes: 1 << 16, MaxFileBytes: 1 << 16, MaxFiles: 10})
+	if !errors.Is(err, ErrUnsafe) {
+		t.Errorf("oversized xz should be refused as unsafe: %v", err)
+	}
+}
+
+func TestWindowsBareBinaryGetsExe(t *testing.T) {
+	dest, _ := filepath.EvalSymlinks(t.TempDir())
+	w := &writer{root: dest, lim: DefaultLimits, windows: true}
+	if err := w.raw(writeTmp(t, "k", []byte("MZ")), w.exeName("kind-windows-amd64")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "kind-windows-amd64.exe")); err != nil {
+		t.Errorf("bare Windows binary should be saved with .exe: %v", err)
+	}
+	if got := w.exeName("jq-windows-amd64.EXE"); got != "jq-windows-amd64.EXE" {
+		t.Errorf("existing .exe kept: %s", got)
 	}
 }
