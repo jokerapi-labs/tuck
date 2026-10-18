@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -199,67 +200,107 @@ func isExecutable(path string, d fs.DirEntry, goos string) bool {
 	return false
 }
 
-// Linker creates and reverts bin/ symlinks.
+// ExeSuffix is the file suffix executables carry on this OS.
+func ExeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
+
+// BinPath is the file in bin/ for an executable name.
+func BinPath(p config.Paths, name string) string { return filepath.Join(p.Bin, name+ExeSuffix()) }
+
+// Linker creates bin/ entries and can revert them. On Unix an entry is a
+// symlink into the store; on Windows, where symlinks need a privilege, it is
+// a hard link (or a copy when the store is on another volume).
 type Linker struct {
 	binDir  string
+	store   string
 	changed []change
+	// Owned reports whether an existing bin/ entry belongs to a package Tuck
+	// installed. Entries that are not owned are never replaced.
+	Owned func(name string) bool
 }
 
 type change struct {
-	link    string
-	prev    string // previous symlink target; "" if none
-	hadPrev bool
+	link string
+	undo func()
+	done func()
 }
 
 // NewLinker creates a Linker for p.Bin.
-func NewLinker(p config.Paths) *Linker { return &Linker{binDir: p.Bin} }
+func NewLinker(p config.Paths) *Linker { return &Linker{binDir: p.Bin, store: p.Store} }
 
-// Link points bin/<name> at target, atomically replacing any existing Tuck
-// symlink. It refuses to overwrite a regular file Tuck did not create.
-func (l *Linker) Link(name, target string) error {
-	if name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
+func validName(name string) error {
+	if name == "" || strings.ContainsAny(name, `/\:*?"<>|`) || name == "." || name == ".." || strings.HasPrefix(name, "-") || strings.HasPrefix(name, ".") {
 		return fmt.Errorf("invalid executable name %q", name)
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("invalid executable name %q", name)
+		}
+	}
+	return nil
+}
+
+// Link points bin/<name> at target, replacing an existing entry only if Tuck
+// manages it. Changes are undone by Rollback and finalized by Commit.
+func (l *Linker) Link(name, target string) error {
+	if err := validName(name); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(l.binDir, 0o755); err != nil {
 		return err
 	}
-	link := filepath.Join(l.binDir, name)
-	c := change{link: link}
+	link := filepath.Join(l.binDir, name+ExeSuffix())
+	exists := false
 	if fi, err := os.Lstat(link); err == nil {
-		if fi.Mode()&os.ModeSymlink == 0 {
-			return fmt.Errorf("%s exists and is not a Tuck-managed link; remove it first", link)
+		exists = true
+		if fi.IsDir() {
+			return fmt.Errorf("%s is a directory", link)
 		}
-		c.prev, _ = os.Readlink(link)
-		c.hadPrev = true
+		if !managedEntry(link, fi, l.store) && (l.Owned == nil || !l.Owned(name)) {
+			return fmt.Errorf("%s exists and is not managed by Tuck; remove it first", link)
+		}
 	}
 	tmp := link + ".tuck-new"
 	_ = os.Remove(tmp)
-	if err := os.Symlink(target, tmp); err != nil {
+	if err := placeEntry(target, tmp); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, link); err != nil {
+	undo, done, err := replaceEntry(link, tmp, exists)
+	if err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
-	l.changed = append(l.changed, c)
+	l.changed = append(l.changed, change{link: link, undo: undo, done: done})
 	return nil
 }
 
-// Rollback restores every link changed through this Linker.
+// Rollback restores every entry changed through this Linker.
 func (l *Linker) Rollback() {
 	for i := len(l.changed) - 1; i >= 0; i-- {
-		c := l.changed[i]
-		_ = os.Remove(c.link)
-		if c.hadPrev {
-			_ = os.Symlink(c.prev, c.link)
-		}
+		l.changed[i].undo()
 	}
 	l.changed = nil
 }
 
-// Unlink removes bin/<name> only if it is a symlink into the store.
-func Unlink(p config.Paths, name string) error {
-	link := filepath.Join(p.Bin, name)
+// Commit discards what Rollback would need (old entries kept aside).
+func (l *Linker) Commit() {
+	for _, c := range l.changed {
+		c.done()
+	}
+	l.changed = nil
+}
+
+// Unlink removes bin/<name> if it is Tuck's entry for target (or, with an
+// empty target, any entry pointing into the store).
+func Unlink(p config.Paths, name, target string) error {
+	if err := validName(name); err != nil {
+		return err
+	}
+	link := BinPath(p, name)
 	fi, err := os.Lstat(link)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -267,8 +308,41 @@ func Unlink(p config.Paths, name string) error {
 	if err != nil {
 		return err
 	}
-	if fi.Mode()&os.ModeSymlink == 0 {
-		return fmt.Errorf("%s is not a Tuck-managed link; leaving it", link)
+	ok := managedEntry(link, fi, p.Store)
+	if !ok && target != "" {
+		ok, _ = LinkOK(p, name, target)
 	}
-	return os.Remove(link)
+	if !ok {
+		return fmt.Errorf("%s is not a Tuck-managed entry; leaving it", link)
+	}
+	return removeEntry(link)
+}
+
+// LinkOK reports whether bin/<name> is Tuck's entry for target.
+func LinkOK(p config.Paths, name, target string) (bool, string) {
+	link := BinPath(p, name)
+	fi, err := os.Lstat(link)
+	if err != nil {
+		return false, "missing from " + p.Bin
+	}
+	return entryMatches(link, fi, target)
+}
+
+// TidyBin removes leftovers of interrupted or deferred replacements.
+func TidyBin(p config.Paths) {
+	ents, err := os.ReadDir(p.Bin)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if n := e.Name(); strings.HasSuffix(n, ".tuck-new") || strings.Contains(n, ".tuck-prev") {
+			_ = os.Remove(filepath.Join(p.Bin, n))
+		}
+	}
+}
+
+// within reports whether path is inside dir.
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
 }

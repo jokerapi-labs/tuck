@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -48,7 +49,7 @@ func Extract(src, name, dest string, lim Limits) error {
 	if err != nil {
 		return err
 	}
-	w := &writer{root: root, lim: lim}
+	w := &writer{root: root, lim: lim, windows: runtime.GOOS == "windows"}
 	lower := strings.ToLower(name)
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
@@ -67,10 +68,13 @@ func Extract(src, name, dest string, lim Limits) error {
 }
 
 type writer struct {
-	root  string
-	lim   Limits
-	files int
-	bytes int64
+	// windows applies Windows' extra path rules (set from runtime.GOOS;
+	// tests may set it to check the rules on any OS).
+	windows bool
+	root    string
+	lim     Limits
+	files   int
+	bytes   int64
 }
 
 // target validates an archive entry name and returns its absolute destination.
@@ -83,12 +87,44 @@ func (w *writer) target(name string) (string, error) {
 		if part == ".." {
 			return "", unsafef("path traversal in %q", name)
 		}
+		if w.windows {
+			if err := windowsName(part); err != nil {
+				return "", unsafef("%q: %v", name, err)
+			}
+		}
 	}
 	clean := filepath.Join(w.root, filepath.FromSlash(n))
 	if clean != w.root && !strings.HasPrefix(clean, w.root+string(filepath.Separator)) {
 		return "", unsafef("path escapes destination: %q", name)
 	}
 	return clean, nil
+}
+
+// windowsName rejects path components Windows would reinterpret: alternate
+// data streams ("file:stream"), device names (CON, NUL, COM1...), and
+// trailing dots or spaces that Windows silently strips.
+func windowsName(part string) error {
+	if part == "" || part == "." {
+		return nil
+	}
+	if strings.ContainsAny(part, `:*?"<>|`) {
+		return fmt.Errorf("name not allowed on Windows")
+	}
+	if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+		return fmt.Errorf("trailing dot or space")
+	}
+	base := strings.ToUpper(part)
+	if i := strings.Index(base, "."); i >= 0 {
+		base = base[:i]
+	}
+	switch base {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+		return fmt.Errorf("reserved device name")
+	}
+	if len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '0' && base[3] <= '9' {
+		return fmt.Errorf("reserved device name")
+	}
+	return nil
 }
 
 // mkParents creates parent directories, refusing to traverse symlinks that
@@ -172,7 +208,11 @@ func (w *writer) symlink(path, target string) error {
 		return err
 	}
 	_ = os.Remove(path)
-	return os.Symlink(filepath.FromSlash(strings.ReplaceAll(target, "\\", "/")), path)
+	err := os.Symlink(filepath.FromSlash(strings.ReplaceAll(target, "\\", "/")), path)
+	if err != nil && w.windows {
+		return nil // Windows needs a privilege for symlinks; archive links are only conveniences
+	}
+	return err
 }
 
 func (w *writer) tarFile(src string, wrap func(io.Reader) (io.Reader, error)) error {

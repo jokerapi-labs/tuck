@@ -193,7 +193,7 @@ func TestProjectResolutionIsPortable(t *testing.T) {
 	f := newHost()
 	f.addRelease(t, "v1.0.0", true, "tool")
 	t.Setenv(config.DefaultHostEnv, "gl")
-	pf := &project.File{Tools: map[string]string{"owner/tool": "latest"}, Platforms: []string{"darwin-arm64"}}
+	pf := &project.File{Tools: map[string]string{"owner/tool": "latest"}, Platforms: []string{hostKey}}
 	e := projectEngine(t, f, pf)
 	e.Cfg.DefaultHost = "gl"
 	e.Override = &HostOverride{Alias: "gl"}

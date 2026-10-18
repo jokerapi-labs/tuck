@@ -220,3 +220,21 @@ func TestCorruptArchive(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestWindowsNameRules(t *testing.T) {
+	w := &writer{root: t.TempDir(), windows: true}
+	for _, bad := range []string{"bin/tool.exe:stream", "CON", "dir/nul.txt", "COM1.log", "lpt9", "tool. ", "tool.", "a\\..\\..\\x", "C:\\x", "x|y"} {
+		if _, err := w.target(bad); err == nil {
+			t.Errorf("%q accepted on Windows", bad)
+		}
+	}
+	for _, ok := range []string{"bin/tool.exe", "console.txt", "COM10", "docs/README.md", "con-fig"} {
+		if _, err := w.target(ok); err != nil {
+			t.Errorf("%q rejected: %v", ok, err)
+		}
+	}
+	w.windows = false
+	if _, err := w.target("dir/ab:c"); err != nil {
+		t.Errorf("colons are fine outside Windows: %v", err)
+	}
+}

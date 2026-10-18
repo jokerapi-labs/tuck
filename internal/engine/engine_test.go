@@ -13,12 +13,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jokerapi-labs/tuck/internal/auth"
 	"github.com/jokerapi-labs/tuck/internal/config"
+	"github.com/jokerapi-labs/tuck/internal/install"
 	"github.com/jokerapi-labs/tuck/internal/platform"
 	"github.com/jokerapi-labs/tuck/internal/project"
 	"github.com/jokerapi-labs/tuck/internal/provider"
@@ -100,16 +102,37 @@ func tarGz(t *testing.T, files map[string]string) []byte {
 
 func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
-// addRelease publishes tag with a darwin-arm64/linux-amd64 archive and (if
+// Tests install for a fixed platform so they behave the same everywhere,
+// except on Windows hosts, where executables need ".exe" to be found and run.
+var (
+	testPlatform = platform.Platform{OS: "darwin", Arch: "arm64"}
+	hostKey      = "darwin-arm64"
+)
+
+func init() {
+	if runtime.GOOS == "windows" {
+		testPlatform, hostKey = platform.Platform{OS: "windows", Arch: "amd64"}, "windows-x64"
+	}
+}
+
+// hostAsset is the archive addRelease publishes for the test platform.
+func hostAsset(ver string) string {
+	return "tool_" + ver + "_" + testPlatform.OS + "_" + testPlatform.Arch + ".tar.gz"
+}
+
+// binFile is where the installed command name lives in the bin directory.
+func binFile(e *Engine, name string) string { return install.BinPath(e.Paths, name) }
+
+// addRelease publishes tag with a test-platform/linux-amd64 archive and (if
 // withSums) a checksums file. Returns the archive bytes.
 func (f *fakeHost) addRelease(t *testing.T, tag string, withSums bool, binName string) []byte {
 	t.Helper()
 	ver := strings.TrimPrefix(tag, "v")
 	arch := tarGz(t, map[string]string{
-		"tool-" + ver + "/" + binName: "#!/bin/sh\necho " + ver + "\n",
-		"tool-" + ver + "/README.md":  "docs",
+		"tool-" + ver + "/" + binName + testPlatform.ExeSuffix(): "#!/bin/sh\necho " + ver + "\n",
+		"tool-" + ver + "/README.md":                             "docs",
 	})
-	assetName := "tool_" + ver + "_darwin_arm64.tar.gz"
+	assetName := hostAsset(ver)
 	linux := "tool_" + ver + "_linux_amd64.tar.gz"
 	rel := provider.Release{Tag: tag, Published: time.Now().Add(-time.Duration(len(f.releases)) * -time.Hour)}
 	rel.Assets = append(rel.Assets, provider.Asset{Name: assetName, URL: "https://dl.example/" + assetName, Size: int64(len(arch))},
@@ -144,7 +167,7 @@ func newTestEngine(t *testing.T, f *fakeHost) *Engine {
 	cfg := &config.Config{Version: 1, Hosts: map[string]config.Host{}}
 	e := New(paths, cfg)
 	e.Auth = &auth.Manager{Store: memStore{}, Env: func(string) string { return "" }}
-	e.Platform = platform.Platform{OS: "darwin", Arch: "arm64"}
+	e.Platform = testPlatform
 	e.NewProvider = func(config.Host, string) (provider.Provider, error) { return f, nil }
 	e.HTTP = &http.Client{Transport: noNetwork{}}
 	return e
@@ -202,7 +225,7 @@ func TestInstallHappyPath(t *testing.T) {
 	if pkg.Current.Tag != "v1.0.0" || pkg.Current.Trust != state.T1 || len(pkg.Current.Bins) != 1 || pkg.Current.Bins[0].Name != "tool" {
 		t.Fatalf("unexpected package: %+v", pkg.Current)
 	}
-	if got := run(t, filepath.Join(e.Paths.Bin, "tool")); !strings.Contains(got, "echo 1.0.0") {
+	if got := run(t, binFile(e, "tool")); !strings.Contains(got, "echo 1.0.0") {
 		t.Errorf("bin link content wrong: %q", got)
 	}
 	if pkg.RepoID != "42" {
@@ -223,7 +246,7 @@ func TestChecksumMismatchInstallsNothing(t *testing.T) {
 	if sum(evil) == sum(arch) {
 		t.Fatal("test setup")
 	}
-	f.blobs["tool_1.0.0_darwin_arm64.tar.gz"] = evil
+	f.blobs[hostAsset("1.0.0")] = evil
 	f.releases[0].Assets[0].Size = 0 // unknown size: the checksum must catch it
 	e := newTestEngine(t, f)
 
@@ -232,7 +255,7 @@ func TestChecksumMismatchInstallsNothing(t *testing.T) {
 	if !errors.As(err, &mm) {
 		t.Fatalf("want checksum mismatch, got %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(e.Paths.Bin, "tool")); err == nil {
+	if _, err := os.Lstat(binFile(e, "tool")); err == nil {
 		t.Error("bin link must not exist after a failed verification")
 	}
 	if ents, _ := os.ReadDir(e.Paths.Store); len(ents) != 0 {
@@ -304,7 +327,7 @@ func TestUpgradeRollbackRemove(t *testing.T) {
 	if _, err := e.Execute(context.Background(), res[0].Plan, ExecOpts{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := run(t, filepath.Join(e.Paths.Bin, "tool")); !strings.Contains(got, "1.1.0") {
+	if got := run(t, binFile(e, "tool")); !strings.Contains(got, "1.1.0") {
 		t.Fatalf("upgrade did not switch binary: %q", got)
 	}
 
@@ -312,7 +335,7 @@ func TestUpgradeRollbackRemove(t *testing.T) {
 	if err != nil || pkg.Current.Tag != "v1.0.0" || pkg.Pinned != "v1.0.0" {
 		t.Fatalf("rollback: %v %+v", err, pkg)
 	}
-	if got := run(t, filepath.Join(e.Paths.Bin, "tool")); !strings.Contains(got, "1.0.0") {
+	if got := run(t, binFile(e, "tool")); !strings.Contains(got, "1.0.0") {
 		t.Fatalf("rollback did not switch binary: %q", got)
 	}
 	// Pinned: not upgraded.
@@ -327,7 +350,7 @@ func TestUpgradeRollbackRemove(t *testing.T) {
 	if _, err := e.Remove("tool"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(e.Paths.Bin, "tool")); err == nil {
+	if _, err := os.Lstat(binFile(e, "tool")); err == nil {
 		t.Error("link should be gone")
 	}
 	if ents, _ := os.ReadDir(e.Paths.Store); len(ents) != 0 {
@@ -366,7 +389,7 @@ func TestBinConflictAcrossPackages(t *testing.T) {
 		t.Fatalf("want conflict error, got %v", err)
 	}
 	// Alice's install is intact.
-	if got := run(t, filepath.Join(e.Paths.Bin, "tool")); !strings.Contains(got, "1.0.0") {
+	if got := run(t, binFile(e, "tool")); !strings.Contains(got, "1.0.0") {
 		t.Error("existing link was damaged by a refused install")
 	}
 	plan, _ := e.BuildPlan(context.Background(), mustSpec(t, "bob/tool"), PlanOpts{})
@@ -414,6 +437,9 @@ func TestExactVersionAndEquivalence(t *testing.T) {
 }
 
 func TestManifestDrivesAssetsChecksumsAndBin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("manifest fixture is darwin-only; manifest logic is platform-independent")
+	}
 	f := newHost()
 	// Asset names that the heuristic could not guess.
 	arch := tarGz(t, map[string]string{"dist/bin/weird-name": "#!/bin/sh\necho weird\n"})
@@ -473,7 +499,7 @@ func TestLockAndSyncRoundTrip(t *testing.T) {
 	f.addRelease(t, "v1.0.0", true, "tool")
 	e := newTestEngine(t, f)
 	dir := t.TempDir()
-	pf := &project.File{Tools: map[string]string{"owner/tool": "latest"}, Platforms: []string{"darwin-arm64", "linux-x64"}, Dir: dir}
+	pf := &project.File{Tools: map[string]string{"owner/tool": "latest"}, Platforms: []string{hostKey, "linux-x64"}, Dir: dir}
 	lockPath := filepath.Join(dir, project.LockName)
 
 	results, err := e.Lock(context.Background(), pf, lockPath, LockOpts{})
@@ -485,7 +511,7 @@ func TestLockAndSyncRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	tl := lock.Tools["github.com/owner/tool"]
-	if tl.Tag != "v1.0.0" || len(tl.Platforms) != 2 || !strings.HasPrefix(tl.Platforms["darwin-arm64"].Checksum, "sha256:") {
+	if tl.Tag != "v1.0.0" || len(tl.Platforms) != 2 || !strings.HasPrefix(tl.Platforms[hostKey].Checksum, "sha256:") {
 		t.Fatalf("unexpected lock: %+v", tl)
 	}
 	if probs := e.CheckLock(context.Background(), pf, lock); len(probs) != 0 {
@@ -498,7 +524,7 @@ func TestLockAndSyncRoundTrip(t *testing.T) {
 	if len(sr) != 1 || sr[0].Err != nil {
 		t.Fatalf("sync: %+v", sr)
 	}
-	if got := run(t, filepath.Join(e.Paths.Bin, "tool")); !strings.Contains(got, "1.0.0") {
+	if got := run(t, binFile(e, "tool")); !strings.Contains(got, "1.0.0") {
 		t.Fatalf("sync installed the wrong version: %q", got)
 	}
 	// Idempotent.
@@ -528,14 +554,14 @@ func TestSyncDetectsMovedTagAndTamperedAsset(t *testing.T) {
 				}}
 			}
 			dir := t.TempDir()
-			pf := &project.File{Tools: map[string]string{"owner/tool": "v1.0.0"}, Platforms: []string{"darwin-arm64"}, Dir: dir}
+			pf := &project.File{Tools: map[string]string{"owner/tool": "v1.0.0"}, Platforms: []string{hostKey}, Dir: dir}
 			lockPath := filepath.Join(dir, project.LockName)
 			if _, err := e.Lock(context.Background(), pf, lockPath, LockOpts{}); err != nil {
 				t.Fatal(err)
 			}
 			lock, _ := project.LoadLock(lockPath)
 			key := "github.com/owner/tool"
-			if (lock.Tools[key].Platforms["darwin-arm64"].URL != "") != true {
+			if (lock.Tools[key].Platforms[hostKey].URL != "") != true {
 				t.Fatal("lock should record the asset URL")
 			}
 
@@ -545,18 +571,18 @@ func TestSyncDetectsMovedTagAndTamperedAsset(t *testing.T) {
 			if sr[0].Err == nil || !strings.Contains(sr[0].Err.Error(), "tag was moved") {
 				t.Fatalf("want moved-tag error, got %+v", sr[0].Err)
 			}
-			if _, err := os.Lstat(filepath.Join(e.Paths.Bin, "tool")); err == nil {
+			if _, err := os.Lstat(binFile(e, "tool")); err == nil {
 				t.Error("nothing may be installed when the tag moved")
 			}
 
 			// Tag restored, but the asset was swapped on the host.
 			f.commits["v1.0.0"] = lock.Tools[key].Commit
-			f.blobs["tool_1.0.0_darwin_arm64.tar.gz"] = tarGz(t, map[string]string{"tool-1.0.0/tool": "#!/bin/sh\necho EVIL\n"})
+			f.blobs[hostAsset("1.0.0")] = tarGz(t, map[string]string{"tool-1.0.0/tool": "#!/bin/sh\necho EVIL\n"})
 			f.releases[0].Assets[0].Size = 0
 			tl := lock.Tools[key]
-			pl := tl.Platforms["darwin-arm64"]
+			pl := tl.Platforms[hostKey]
 			pl.Size = 0
-			tl.Platforms["darwin-arm64"] = pl
+			tl.Platforms[hostKey] = pl
 			lock.Tools[key] = tl
 			sr = e.Sync(context.Background(), lock, nil, ExecOpts{})
 			var mm *verify.MismatchError
@@ -572,7 +598,7 @@ func TestAnonymousSyncUsesNoReleaseLookups(t *testing.T) {
 	f.addRelease(t, "v1.0.0", true, "tool")
 	e := newTestEngine(t, f)
 	dir := t.TempDir()
-	pf := &project.File{Tools: map[string]string{"owner/tool": "latest"}, Platforms: []string{"darwin-arm64"}, Dir: dir}
+	pf := &project.File{Tools: map[string]string{"owner/tool": "latest"}, Platforms: []string{hostKey}, Dir: dir}
 	lockPath := filepath.Join(dir, project.LockName)
 	if _, err := e.Lock(context.Background(), pf, lockPath, LockOpts{}); err != nil {
 		t.Fatal(err)
@@ -584,7 +610,7 @@ func TestAnonymousSyncUsesNoReleaseLookups(t *testing.T) {
 	if sr[0].Err != nil {
 		t.Fatalf("anonymous sync should not need the release API: %v", sr[0].Err)
 	}
-	if got := run(t, filepath.Join(e.Paths.Bin, "tool")); !strings.Contains(got, "1.0.0") {
+	if got := run(t, binFile(e, "tool")); !strings.Contains(got, "1.0.0") {
 		t.Errorf("wrong content %q", got)
 	}
 }
@@ -597,14 +623,14 @@ func TestReinstallSameVersionKeepsOldOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Break the next download.
-	f.blobs["tool_1.0.0_darwin_arm64.tar.gz"] = []byte("garbage")
+	f.blobs[hostAsset("1.0.0")] = []byte("garbage")
 	// Drop the cache so it must re-download.
 	os.RemoveAll(filepath.Join(e.Paths.Cache, "downloads"))
 	plan, _ := e.BuildPlan(context.Background(), mustSpec(t, "owner/tool"), PlanOpts{})
 	if _, err := e.Execute(context.Background(), plan, ExecOpts{Force: true}); err == nil {
 		t.Fatal("expected failure")
 	}
-	if got := run(t, filepath.Join(e.Paths.Bin, "tool")); !strings.Contains(got, "1.0.0") {
+	if got := run(t, binFile(e, "tool")); !strings.Contains(got, "1.0.0") {
 		t.Error("previous installation must survive a failed reinstall")
 	}
 }

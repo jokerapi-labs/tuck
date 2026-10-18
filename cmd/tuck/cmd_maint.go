@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -224,6 +225,9 @@ func (a *app) cmdSelfUpdate() *cobra.Command {
 			if exe, err = filepath.EvalSymlinks(exe); err != nil {
 				return err
 			}
+			if isWindows() {
+				_ = os.Remove(exe + ".old") // left by the previous update
+			}
 			switch {
 			case strings.Contains(exe, "/Cellar/") || strings.Contains(exe, "/homebrew/") || strings.Contains(exe, "/Homebrew/"):
 				return errors.New("tuck was installed with Homebrew; run `brew upgrade tuck`")
@@ -267,15 +271,12 @@ func (a *app) cmdSelfUpdate() *cobra.Command {
 				return err
 			}
 			newBin := filepath.Join(tmp, filepath.FromSlash(bins[0].Path))
-			staged := exe + ".new"
-			data, err := os.ReadFile(newBin)
-			if err != nil {
+			// Stage beside exe so the final rename stays on one filesystem.
+			staged := filepath.Join(tmp, "tuck.next"+install.ExeSuffix())
+			if err := copyExe(newBin, staged); err != nil {
 				return err
 			}
-			if err := os.WriteFile(staged, data, 0o755); err != nil {
-				return err
-			}
-			if err := os.Rename(staged, exe); err != nil {
+			if err := replaceExe(staged, exe); err != nil {
 				_ = os.Remove(staged)
 				return err
 			}
@@ -283,4 +284,27 @@ func (a *app) cmdSelfUpdate() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// copyExe copies src to a new file dst (which must not exist) as an
+// executable.
+func copyExe(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }

@@ -104,3 +104,19 @@ type RepoInfo struct {
 type Searcher interface {
 	Search(ctx context.Context, query string, limit int) ([]RepoInfo, error)
 }
+
+// Advisory is a published security advisory for a repository.
+type Advisory struct {
+	ID       string // GHSA-... or CVE
+	Summary  string
+	Severity string // low | medium | high | critical
+	URL      string
+	// Vulnerable lists version ranges (e.g. "< 1.2.3"); Patched the fixed versions.
+	Vulnerable []string
+	Patched    []string
+}
+
+// AdvisoryLister is implemented by hosts with a repository advisory feed.
+type AdvisoryLister interface {
+	Advisories(ctx context.Context, r Repo) ([]Advisory, error)
+}

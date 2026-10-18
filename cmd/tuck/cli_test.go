@@ -305,6 +305,21 @@ func TestCLIFullLifecycleOnSelfHostedGitLab(t *testing.T) {
 	}
 	run(t, "unpin", "tool")
 
+	// which names the owning package and the file in the store.
+	out, _, err = run(t, "which", "tool", "--json")
+	var wh map[string]string
+	if err != nil || json.Unmarshal([]byte(out), &wh) != nil || wh["package"] != "corp:team/tool" || !strings.HasPrefix(wh["file"], filepath.Join(home, "store")) {
+		t.Fatalf("which: %v %s", err, out)
+	}
+	if _, _, err := run(t, "which", "ls"); err == nil || !strings.Contains(err.Error(), "not managed by Tuck") {
+		t.Errorf("which for an unmanaged command: %v", err)
+	}
+
+	// A clean install audits clean.
+	if out, _, err = run(t, "audit", "--offline", "--json"); err != nil || strings.Contains(out, `"critical"`) {
+		t.Fatalf("audit: %v %s", err, out)
+	}
+
 	// doctor is healthy
 	out, _, err = run(t, "doctor", "--offline", "--json")
 	if err != nil || strings.Contains(out, `"fail"`) {
@@ -314,6 +329,16 @@ func TestCLIFullLifecycleOnSelfHostedGitLab(t *testing.T) {
 	// tidy, then out
 	if _, _, err := run(t, "tidy"); err != nil {
 		t.Error(err)
+	}
+
+	// An executable changed after install fails the audit with the
+	// security exit code.
+	if err := os.WriteFile(wh["file"], []byte("#!/bin/sh\necho tampered\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err = run(t, "audit", "--offline", "--json")
+	if exitCode(err) != exitSecurity || !strings.Contains(out, `"critical"`) || !strings.Contains(out, `"modified"`) {
+		t.Fatalf("tampered audit: code %d %v %s", exitCode(err), err, out)
 	}
 	if _, _, err := run(t, "out", "tool", "--yes"); err != nil {
 		t.Fatal(err)
@@ -575,5 +600,44 @@ func TestCLIHostsAndPATs(t *testing.T) {
 	t.Setenv("TUCK_DEFAULT_HOST", "corp2")
 	if out, _, _ := run(t, "host", "list", "--json"); !strings.Contains(out, `"defaultSource": "TUCK_DEFAULT_HOST"`) {
 		t.Errorf("env default: %s", out)
+	}
+}
+
+func TestCLISetupEditsProfileOnce(t *testing.T) {
+	home := setupEnv(t)
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("PATH", "/usr/bin:/bin")
+	rc := filepath.Join(user, ".zshrc")
+	if err := os.WriteFile(rc, []byte("# mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Not a terminal and no --yes: explain, change nothing.
+	out, errOut, err := run(t, "setup")
+	if err != nil {
+		t.Fatalf("setup: %v %s", err, errOut)
+	}
+	if b, _ := os.ReadFile(rc); string(b) != "# mine\n" {
+		t.Fatalf("profile changed without consent: %q", b)
+	}
+	if !strings.Contains(out+errOut, "--yes") {
+		t.Errorf("should say how to proceed: %s %s", out, errOut)
+	}
+
+	for i := 0; i < 2; i++ {
+		if _, errOut, err := run(t, "setup", "--yes"); err != nil {
+			t.Fatalf("setup --yes: %v %s", err, errOut)
+		}
+	}
+	b, _ := os.ReadFile(rc)
+	want := "export PATH='" + filepath.Join(home, "bin") + "':\"$PATH\""
+	if !strings.HasPrefix(string(b), "# mine\n") || strings.Count(string(b), rcBegin) != 1 || !strings.Contains(string(b), want) {
+		t.Fatalf("profile after setup:\n%s", b)
+	}
+	if fi, _ := os.Stat(rc); fi.Mode().Perm() != 0o600 {
+		t.Errorf("permissions changed: %v", fi.Mode())
 	}
 }

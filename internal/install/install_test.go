@@ -3,6 +3,7 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -132,48 +133,88 @@ func TestFindBins(t *testing.T) {
 
 func TestLinker(t *testing.T) {
 	home := t.TempDir()
-	p := config.Paths{Bin: filepath.Join(home, "bin")}
-	target1 := filepath.Join(home, "v1")
-	target2 := filepath.Join(home, "v2")
+	p := config.Paths{Bin: filepath.Join(home, "bin"), Store: filepath.Join(home, "store")}
+	os.MkdirAll(p.Store, 0o755)
+	target1 := filepath.Join(p.Store, "v1")
+	target2 := filepath.Join(p.Store, "v2")
 	os.WriteFile(target1, []byte("1"), 0o755)
 	os.WriteFile(target2, []byte("2"), 0o755)
+	owned := func(string) bool { return true }
 
 	l := NewLinker(p)
 	if err := l.Link("tool", target1); err != nil {
 		t.Fatal(err)
 	}
+	l.Commit()
 	l2 := NewLinker(p)
+	l2.Owned = owned
 	if err := l2.Link("tool", target2); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.Readlink(filepath.Join(p.Bin, "tool")); got != target2 {
-		t.Fatalf("link %q", got)
+	if ok, why := LinkOK(p, "tool", target2); !ok {
+		t.Fatalf("link: %s", why)
 	}
 	l2.Rollback()
-	if got, _ := os.Readlink(filepath.Join(p.Bin, "tool")); got != target1 {
-		t.Fatalf("rollback should restore previous target, got %q", got)
+	if ok, why := LinkOK(p, "tool", target1); !ok {
+		t.Fatalf("rollback should restore the previous entry: %s", why)
 	}
-	l.Rollback()
-	if _, err := os.Lstat(filepath.Join(p.Bin, "tool")); err == nil {
-		t.Error("rollback of a fresh link should remove it")
+	l3 := NewLinker(p)
+	l3.Owned = owned
+	if err := l3.Link("tool", target2); err != nil {
+		t.Fatal(err)
+	}
+	l3.Commit()
+	if ok, _ := LinkOK(p, "tool", target2); !ok {
+		t.Fatal("commit lost the new entry")
+	}
+	if err := Unlink(p, "tool", target2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(BinPath(p, "tool")); err == nil {
+		t.Error("unlink left the entry")
 	}
 
-	// Never clobber a real file.
+	// Never clobber a file Tuck does not manage.
 	os.MkdirAll(p.Bin, 0o755)
-	os.WriteFile(filepath.Join(p.Bin, "mine"), []byte("precious"), 0o755)
+	mine := BinPath(p, "mine")
+	os.WriteFile(mine, []byte("precious"), 0o755)
 	if err := NewLinker(p).Link("mine", target1); err == nil {
-		t.Error("must refuse to overwrite a regular file")
+		t.Error("must refuse to overwrite a file Tuck does not manage")
 	}
-	if b, _ := os.ReadFile(filepath.Join(p.Bin, "mine")); string(b) != "precious" {
-		t.Error("regular file was damaged")
+	if b, _ := os.ReadFile(mine); string(b) != "precious" {
+		t.Error("file was damaged")
 	}
-	if err := Unlink(p, "mine"); err == nil {
-		t.Error("Unlink must refuse non-symlinks")
+	if err := Unlink(p, "mine", target1); err == nil {
+		t.Error("Unlink must refuse files Tuck does not manage")
 	}
-	for _, bad := range []string{"", ".", "..", "a/b", `a\b`} {
+	for _, bad := range []string{"", ".", "..", "a/b", `a\b`, "-rf", ".hidden", "a:b", "x\x00"} {
 		if err := NewLinker(p).Link(bad, target1); err == nil {
 			t.Errorf("name %q must be rejected", bad)
 		}
+	}
+	TidyBin(p)
+	if ents, _ := os.ReadDir(p.Bin); len(ents) != 1 {
+		t.Errorf("unexpected leftovers in bin: %v", ents)
+	}
+}
+
+func TestUnixLinkOwnershipIsByStore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows entries are files; ownership comes from state")
+	}
+	home := t.TempDir()
+	p := config.Paths{Bin: filepath.Join(home, "bin"), Store: filepath.Join(home, "store")}
+	os.MkdirAll(p.Bin, 0o755)
+	os.MkdirAll(p.Store, 0o755)
+	target := filepath.Join(p.Store, "t")
+	os.WriteFile(target, []byte("x"), 0o755)
+	// A symlink the user made to a system binary is not Tuck's.
+	os.Symlink("/bin/sh", filepath.Join(p.Bin, "sh"))
+	if err := NewLinker(p).Link("sh", target); err == nil {
+		t.Error("replaced a symlink pointing outside the store")
+	}
+	if err := Unlink(p, "sh", ""); err == nil {
+		t.Error("removed a symlink pointing outside the store")
 	}
 }
 

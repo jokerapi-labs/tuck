@@ -95,7 +95,10 @@ func exitCode(err error) int {
 	var mm *verify.MismatchError
 	var uv *engine.UnverifiedError
 	var rl *provider.RateLimitError
+	var ae *auditError
 	switch {
+	case errors.As(err, &ae):
+		return exitSecurity
 	case errors.As(err, &mm), errors.As(err, &uv), errors.Is(err, extract.ErrUnsafe),
 		strings.Contains(err.Error(), "tag was moved"), strings.Contains(err.Error(), "repository ID"):
 		return exitSecurity

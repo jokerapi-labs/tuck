@@ -262,3 +262,38 @@ func (p *Provider) Search(ctx context.Context, q string, limit int) ([]provider.
 	}
 	return out, nil
 }
+
+// Advisories lists the repository's published security advisories.
+func (p *Provider) Advisories(ctx context.Context, r provider.Repo) ([]provider.Advisory, error) {
+	var v []struct {
+		GHSA     string `json:"ghsa_id"`
+		CVE      string `json:"cve_id"`
+		Summary  string `json:"summary"`
+		Severity string `json:"severity"`
+		URL      string `json:"html_url"`
+		Vulns    []struct {
+			Range   string `json:"vulnerable_version_range"`
+			Patched string `json:"patched_versions"`
+		} `json:"vulnerabilities"`
+	}
+	if err := p.h.JSON(ctx, p.repoURL(r, "/security-advisories?state=published&per_page=100"), &v); err != nil {
+		return nil, err
+	}
+	var out []provider.Advisory
+	for _, a := range v {
+		adv := provider.Advisory{ID: a.GHSA, Summary: a.Summary, Severity: a.Severity, URL: a.URL}
+		if a.CVE != "" {
+			adv.ID += " / " + a.CVE
+		}
+		for _, x := range a.Vulns {
+			if x.Range != "" {
+				adv.Vulnerable = append(adv.Vulnerable, x.Range)
+			}
+			if x.Patched != "" {
+				adv.Patched = append(adv.Patched, x.Patched)
+			}
+		}
+		out = append(out, adv)
+	}
+	return out, nil
+}

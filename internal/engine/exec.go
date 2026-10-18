@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,12 +89,20 @@ func (e *Engine) Execute(ctx context.Context, plan *Plan, o ExecOpts) (*state.Pa
 		}
 	}
 
+	for i, b := range bins {
+		h, err := fileSHA256(filepath.Join(staging, filepath.FromSlash(b.Path)))
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		bins[i].SHA256 = h
+	}
 	_, finalExisted := statDir(final)
 	if err := install.Commit(staging, final); err != nil {
 		cleanup()
 		return nil, err
 	}
-	linker := install.NewLinker(e.Paths)
+	linker := e.linker(st)
 	for _, b := range bins {
 		target := filepath.Join(final, filepath.FromSlash(b.Path))
 		if err := linker.Link(b.Name, target); err != nil {
@@ -124,7 +135,7 @@ func (e *Engine) Execute(ctx context.Context, plan *Plan, o ExecOpts) (*state.Pa
 		// Unlink executables the new version no longer provides.
 		for _, ob := range existing.Current.Bins {
 			if !hasBin(bins, ob.Name) {
-				_ = install.Unlink(e.Paths, ob.Name)
+				_ = install.Unlink(e.Paths, ob.Name, e.binTarget(existing.Current, ob))
 			}
 		}
 	}
@@ -136,10 +147,37 @@ func (e *Engine) Execute(ctx context.Context, plan *Plan, o ExecOpts) (*state.Pa
 		linker.Rollback()
 		return nil, fmt.Errorf("saving state: %w", err)
 	}
+	linker.Commit()
 	e.pruneHistory(&pkg)
 	st.Packages[t.Key] = pkg
 	_ = st.Save(e.Paths)
 	return &pkg, nil
+}
+
+// linker returns a Linker that may replace bin entries owned by any
+// installed package (bin conflicts between packages are checked earlier).
+func (e *Engine) linker(st *state.State) *install.Linker {
+	l := install.NewLinker(e.Paths)
+	l.Owned = func(name string) bool { _, ok := st.BinOwner(name); return ok }
+	return l
+}
+
+// binTarget is the store file a package's bin entry points to.
+func (e *Engine) binTarget(in state.Install, b state.Bin) string {
+	return filepath.Join(e.Paths.Store, filepath.FromSlash(in.StoreDir), filepath.FromSlash(b.Path))
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func statDir(p string) (os.FileInfo, bool) {
@@ -248,7 +286,7 @@ func (e *Engine) Remove(name string) (state.Package, error) {
 	}
 	var problems []string
 	for _, b := range pkg.Current.Bins {
-		if err := install.Unlink(e.Paths, b.Name); err != nil {
+		if err := install.Unlink(e.Paths, b.Name, e.binTarget(pkg.Current, b)); err != nil {
 			problems = append(problems, err.Error())
 		}
 	}
@@ -293,7 +331,7 @@ func (e *Engine) Rollback(name string) (state.Package, error) {
 	if _, err := os.Stat(dir); err != nil {
 		return pkg, fmt.Errorf("previous version %s is no longer in the store (it was tidied); reinstall it with `tuck in %s@%s`", prev.Tag, pkg.Spec, prev.Tag)
 	}
-	linker := install.NewLinker(e.Paths)
+	linker := e.linker(st)
 	for _, b := range prev.Bins {
 		if err := linker.Link(b.Name, filepath.Join(dir, filepath.FromSlash(b.Path))); err != nil {
 			linker.Rollback()
@@ -302,7 +340,7 @@ func (e *Engine) Rollback(name string) (state.Package, error) {
 	}
 	for _, ob := range pkg.Current.Bins {
 		if !hasBin(prev.Bins, ob.Name) {
-			_ = install.Unlink(e.Paths, ob.Name)
+			_ = install.Unlink(e.Paths, ob.Name, e.binTarget(pkg.Current, ob))
 		}
 	}
 	cur := pkg.Current
@@ -314,6 +352,7 @@ func (e *Engine) Rollback(name string) (state.Package, error) {
 		linker.Rollback()
 		return pkg, err
 	}
+	linker.Commit()
 	return pkg, nil
 }
 

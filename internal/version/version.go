@@ -108,3 +108,56 @@ func comparePre(a, b string) int {
 
 // Strip returns the tag without a leading "v" for display and templating.
 func Strip(tag string) string { return strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V") }
+
+// InRange reports whether tag satisfies a range such as "< 1.2.3",
+// ">= 1.0.0, < 1.0.5" or "= 2.0.0" (the syntax of GitHub security
+// advisories). ok is false when the tag or range cannot be interpreted, so
+// callers can report "may be affected" instead of guessing.
+func InRange(tag, rng string) (in, ok bool) {
+	v := Parse(tag)
+	if !v.Valid {
+		if i := strings.LastIndexAny(tag, "@/"); i >= 0 { // monorepo tags: pkg@1.2.3
+			v = Parse(tag[i+1:])
+		}
+	}
+	if !v.Valid || strings.TrimSpace(rng) == "" {
+		return false, false
+	}
+	for _, part := range strings.Split(rng, ",") {
+		part = strings.TrimSpace(part)
+		op := ""
+		for _, o := range []string{">=", "<=", "!=", ">", "<", "="} {
+			if strings.HasPrefix(part, o) {
+				op = o
+				break
+			}
+		}
+		if op == "" {
+			op = "="
+		}
+		w := Parse(strings.TrimSpace(strings.TrimPrefix(part, op)))
+		if !w.Valid {
+			return false, false
+		}
+		c := Compare(v, w)
+		var sat bool
+		switch op {
+		case ">=":
+			sat = c >= 0
+		case "<=":
+			sat = c <= 0
+		case ">":
+			sat = c > 0
+		case "<":
+			sat = c < 0
+		case "!=":
+			sat = c != 0
+		default:
+			sat = c == 0
+		}
+		if !sat {
+			return false, true
+		}
+	}
+	return true, true
+}

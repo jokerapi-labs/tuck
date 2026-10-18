@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jokerapi-labs/tuck/internal/engine"
+	"github.com/jokerapi-labs/tuck/internal/install"
 	"github.com/jokerapi-labs/tuck/internal/spec"
 	"github.com/jokerapi-labs/tuck/internal/state"
 )
@@ -131,7 +132,7 @@ func (a *app) shadowWarnings(names []string) {
 			if i == ours || sameDir(d, a.paths.Bin) {
 				continue
 			}
-			p := filepath.Join(d, n)
+			p := filepath.Join(d, n+install.ExeSuffix())
 			if fi, err := os.Stat(p); err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 && !isWindows() {
 				continue
 			}

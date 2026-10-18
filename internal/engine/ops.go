@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jokerapi-labs/tuck/internal/auth"
 	"github.com/jokerapi-labs/tuck/internal/config"
 	"github.com/jokerapi-labs/tuck/internal/fetch"
+	"github.com/jokerapi-labs/tuck/internal/install"
 	"github.com/jokerapi-labs/tuck/internal/spec"
 	"github.com/jokerapi-labs/tuck/internal/state"
 	"github.com/jokerapi-labs/tuck/internal/version"
@@ -119,6 +121,7 @@ func (e *Engine) Tidy() (TidyResult, error) {
 		return r, err
 	}
 	_ = os.RemoveAll(filepath.Join(e.Paths.Cache, "tmp"))
+	install.TidyBin(e.Paths)
 	for _, p := range st.Packages {
 		keep := map[string]bool{filepath.Base(p.Current.StoreDir): true}
 		for _, h := range p.History {
@@ -179,7 +182,33 @@ func (e *Engine) Doctor(ctx context.Context, offline bool) []Check {
 	if onPath {
 		add("PATH", "ok", e.Paths.Bin+" is on PATH", "")
 	} else {
-		add("PATH", "warn", e.Paths.Bin+" is not on PATH", fmt.Sprintf("add this to your shell profile:  export PATH=\"%s:$PATH\"", e.Paths.Bin))
+		add("PATH", "warn", e.Paths.Bin+" is not on PATH", "run `tuck setup` to add it")
+	}
+
+	def, src := e.Scope.Default()
+	if h, ok := e.Scope.Lookup(def); !ok {
+		add("default host", "fail", fmt.Sprintf("%q (from %s) is not a known host", def, src), "add it with `tuck host add`, or change it with `tuck host default`")
+	} else {
+		add("default host", "ok", fmt.Sprintf("%s = %s (from %s)", def, h.URL, src), "")
+	}
+	for _, en := range e.Scope.Entries() {
+		_, tsrc := e.Auth.Token(e.credRef(en.Alias, en.Host))
+		if en.Origin == config.OriginBuiltin && tsrc == auth.SourceNone {
+			continue // builtins without credentials are not worth a line
+		}
+		name := "host " + en.Alias
+		detail := fmt.Sprintf("%s %s, ", en.Host.Type, en.Host.URL)
+		if tsrc == auth.SourceNone {
+			detail += "no token (anonymous)"
+		} else {
+			detail += "token from " + string(tsrc)
+		}
+		switch {
+		case en.Host.Insecure:
+			add(name, "warn", detail+", plain http allowed", "anyone on the network can read or alter traffic to this host; prefer https")
+		default:
+			add(name, "ok", detail, "")
+		}
 	}
 
 	st, err := state.Load(e.Paths)
@@ -196,18 +225,8 @@ func (e *Engine) Doctor(ctx context.Context, offline bool) []Check {
 		}
 		bad := ""
 		for _, b := range p.Current.Bins {
-			link := filepath.Join(e.Paths.Bin, b.Name)
-			want := filepath.Join(dir, filepath.FromSlash(b.Path))
-			got, err := os.Readlink(link)
-			switch {
-			case err != nil:
-				bad = fmt.Sprintf("%s: link missing or not a symlink", b.Name)
-			case got != want:
-				bad = fmt.Sprintf("%s: points to %s, expected %s", b.Name, got, want)
-			default:
-				if _, err := os.Stat(link); err != nil {
-					bad = fmt.Sprintf("%s: broken link", b.Name)
-				}
+			if ok, why := install.LinkOK(e.Paths, b.Name, filepath.Join(dir, filepath.FromSlash(b.Path))); !ok {
+				bad = b.Name + ": " + why
 			}
 		}
 		if bad != "" {

@@ -57,12 +57,16 @@ func newRoot(p *ui.Printer) *cobra.Command {
 		Long: `Tuck installs developer tools straight from Git repositories and release
 artifacts, from any Git host, verified.
 
-  tuck in sharkdp/bat          install
+  tuck setup                   first run: put Tuck on your PATH
+  tuck search ripgrep          find a package
+  tuck in BurntSushi/ripgrep   install (verified)
   tuck up                      upgrade everything
-  tuck out bat                 uninstall
+  tuck out ripgrep             uninstall
 
-Executables are linked into ~/.tuck/bin (override with TUCK_HOME). Put it on
-your PATH:  export PATH="$HOME/.tuck/bin:$PATH"`,
+Packages are Git repositories with release artifacts, on GitHub, GitLab,
+Gitea/Forgejo or your own server (see 'tuck host --help'). Private repositories
+need a token ('tuck auth --help'). Executables are linked into ~/.tuck/bin
+(override with TUCK_HOME).`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       buildVersion(),
@@ -83,14 +87,29 @@ your PATH:  export PATH="$HOME/.tuck/bin:$PATH"`,
 	f.BoolVarP(&p.Verbose, "verbose", "v", false, "print diagnostic detail (secrets are redacted)")
 	f.BoolVar(&noColor, "no-color", false, "disable colored output")
 
-	root.AddCommand(
-		a.cmdIn(), a.cmdOut(), a.cmdUp(), a.cmdPeek(), a.cmdList(),
-		a.cmdPin(), a.cmdUnpin(), a.cmdRollback(),
-		a.cmdAdd(), a.cmdLock(), a.cmdSync(),
-		a.cmdHost(), a.cmdAuth(),
-		a.cmdTidy(), a.cmdCache(), a.cmdDoctor(),
-		a.cmdValidate(), a.cmdInit(),
-		a.cmdSearch(), a.cmdSelfUpdate(), a.cmdVersion(),
-	)
+	groups := []struct {
+		id, title string
+		cmds      []*cobra.Command
+	}{
+		{"start", "Getting started:", []*cobra.Command{a.cmdSetup(), a.cmdSearch(), a.cmdPeek()}},
+		{"tools", "Install and manage tools:", []*cobra.Command{
+			a.cmdIn(), a.cmdOut(), a.cmdUp(), a.cmdList(), a.cmdWhich(),
+			a.cmdPin(), a.cmdUnpin(), a.cmdRollback(), a.cmdAudit(),
+		}},
+		{"project", "Projects (tuck.toml and tuck.lock):", []*cobra.Command{a.cmdAdd(), a.cmdLock(), a.cmdSync()}},
+		{"hosts", "Hosts and credentials:", []*cobra.Command{a.cmdHost(), a.cmdAuth()}},
+		{"author", "For package authors:", []*cobra.Command{a.cmdInit(), a.cmdValidate()}},
+		{"maint", "Maintenance:", []*cobra.Command{a.cmdDoctor(), a.cmdTidy(), a.cmdCache(), a.cmdSelfUpdate(), a.cmdVersion()}},
+	}
+	for _, g := range groups {
+		root.AddGroup(&cobra.Group{ID: g.id, Title: g.title})
+		for _, c := range g.cmds {
+			c.GroupID = g.id
+			root.AddCommand(c)
+		}
+	}
+	root.AddCommand(envTopic())
+	root.SetHelpCommandGroupID("maint")
+	root.SetCompletionCommandGroupID("maint")
 	return root
 }
