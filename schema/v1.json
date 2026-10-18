@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tuck.jokerapi.com/schema/v1.json",
+  "title": "Tuck package manifest (v1)",
+  "description": "tuck.json at the repository root. It describes how Tuck finds and verifies a package's release artifacts. It never contains per-release hashes and never contains scripts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifestVersion"],
+  "properties": {
+    "$schema": { "type": "string", "format": "uri" },
+    "manifestVersion": { "const": 1, "description": "Manifest format version. Always 1 for this schema." },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+      "description": "Display name. Metadata only: there is no global registry, so it need not be unique."
+    },
+    "description": { "type": "string", "maxLength": 500 },
+    "license": { "type": "string", "description": "SPDX license identifier, e.g. MIT or Apache-2.0." },
+    "homepage": { "type": "string", "format": "uri" },
+    "bin": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "pattern": "^(?!/)(?!.*(^|/)\\.\\.?(/|$))(?!.*//)[^\\\\]+$" },
+      "uniqueItems": true,
+      "description": "Executables to expose, as names or relative paths inside the archive. Default: an executable named like the repository, or the only executable."
+    },
+    "assets": {
+      "type": "object",
+      "propertyNames": { "pattern": "^(darwin|linux|windows)-(x64|amd64|arm64|aarch64|x86|386)$" },
+      "additionalProperties": { "$ref": "#/$defs/fileTemplate" },
+      "description": "Release asset file name per platform. Omit to let Tuck choose assets by name."
+    },
+    "checksums": {
+      "$ref": "#/$defs/fileTemplate",
+      "description": "Name of the release's checksums file (sha256sum format). Omit to let Tuck look for one."
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": { "type": { "enum": ["github-attestation", "sigstore"] } },
+      "description": "Expected provenance type. When present, Tuck requires a valid attestation."
+    },
+    "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+    "minTuck": { "type": "string", "description": "Minimum Tuck version, e.g. 0.3.0." },
+    "postInstallMessage": { "type": "string", "maxLength": 1000, "description": "Shown after install. Never executed." }
+  },
+  "$defs": {
+    "fileTemplate": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/\\\\]+$",
+      "description": "A file name. {version} is the tag without a leading v; {tag} is the full tag."
+    }
+  }
+}

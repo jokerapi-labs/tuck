@@ -1,0 +1,16 @@
+{
+  "$schema": "https://tuck.jokerapi.com/schema/v1.json",
+  "manifestVersion": 1,
+  "name": "mytool",
+  "description": "A Go CLI released with GoReleaser",
+  "license": "MIT",
+  "bin": ["mytool"],
+  "assets": {
+    "darwin-arm64": "mytool_{version}_darwin_arm64.tar.gz",
+    "darwin-x64": "mytool_{version}_darwin_amd64.tar.gz",
+    "linux-x64": "mytool_{version}_linux_amd64.tar.gz",
+    "linux-arm64": "mytool_{version}_linux_arm64.tar.gz",
+    "windows-x64": "mytool_{version}_windows_amd64.zip"
+  },
+  "checksums": "mytool_{version}_checksums.txt"
+}

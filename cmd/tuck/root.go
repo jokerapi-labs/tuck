@@ -1,0 +1,89 @@
+package main
+
+import (
+	"fmt"
+	"runtime"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jokerapi-labs/tuck/internal/config"
+	"github.com/jokerapi-labs/tuck/internal/engine"
+	"github.com/jokerapi-labs/tuck/internal/ui"
+)
+
+// app carries state shared by commands.
+type app struct {
+	p     *ui.Printer
+	paths config.Paths
+	cfg   *config.Config
+	eng   *engine.Engine
+	ready bool
+}
+
+// init resolves paths and config on first use so --help and --version are
+// instant and never touch the disk.
+func (a *app) init() error {
+	if a.ready {
+		return nil
+	}
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(paths)
+	if err != nil {
+		return err
+	}
+	a.paths, a.cfg = paths, cfg
+	a.eng = engine.New(paths, cfg)
+	a.eng.Log = a.p.Logf
+	a.ready = true
+	return nil
+}
+
+func newRoot(p *ui.Printer) *cobra.Command {
+	a := &app{p: p}
+	var noColor bool
+	root := &cobra.Command{
+		Use:   "tuck",
+		Short: "Your tools. Tucked in.",
+		Long: `Tuck installs developer tools straight from Git repositories and release
+artifacts, from any Git host, verified.
+
+  tuck in sharkdp/bat          install
+  tuck up                      upgrade everything
+  tuck out bat                 uninstall
+
+Executables are linked into ~/.tuck/bin (override with TUCK_HOME). Put it on
+your PATH:  export PATH="$HOME/.tuck/bin:$PATH"`,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Version:       buildVersion(),
+		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			if noColor {
+				p.Color = false
+			}
+			if p.JSON {
+				p.Quiet = true // keep stdout machine-readable; errors still go to stderr
+			}
+		},
+	}
+	root.SetVersionTemplate(fmt.Sprintf("tuck %s (commit %s, built %s, %s/%s, %s)\n", buildVersion(), commit, date, runtime.GOOS, runtime.GOARCH, runtime.Version()))
+	f := root.PersistentFlags()
+	f.BoolVar(&p.JSON, "json", false, "machine-readable JSON output")
+	f.BoolVarP(&p.Yes, "yes", "y", false, "assume yes for prompts (non-interactive)")
+	f.BoolVarP(&p.Quiet, "quiet", "q", false, "only print errors and results")
+	f.BoolVarP(&p.Verbose, "verbose", "v", false, "print diagnostic detail (secrets are redacted)")
+	f.BoolVar(&noColor, "no-color", false, "disable colored output")
+
+	root.AddCommand(
+		a.cmdIn(), a.cmdOut(), a.cmdUp(), a.cmdPeek(), a.cmdList(),
+		a.cmdPin(), a.cmdUnpin(), a.cmdRollback(),
+		a.cmdAdd(), a.cmdLock(), a.cmdSync(),
+		a.cmdHost(), a.cmdAuth(),
+		a.cmdTidy(), a.cmdCache(), a.cmdDoctor(),
+		a.cmdValidate(), a.cmdInit(),
+		a.cmdAround(), a.cmdSelfUpdate(), a.cmdVersion(),
+	)
+	return root
+}

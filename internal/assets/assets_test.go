@@ -1,0 +1,215 @@
+package assets
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/jokerapi-labs/tuck/internal/platform"
+	"github.com/jokerapi-labs/tuck/internal/provider"
+)
+
+func mk(names ...string) []provider.Asset {
+	var out []provider.Asset
+	for _, n := range names {
+		out = append(out, provider.Asset{Name: n})
+	}
+	return out
+}
+
+var (
+	darwinARM = platform.Platform{OS: "darwin", Arch: "arm64"}
+	darwinAMD = platform.Platform{OS: "darwin", Arch: "amd64"}
+	linuxAMD  = platform.Platform{OS: "linux", Arch: "amd64"}
+	linuxARM  = platform.Platform{OS: "linux", Arch: "arm64"}
+	winAMD    = platform.Platform{OS: "windows", Arch: "amd64"}
+)
+
+// Release asset lists modelled on real projects' naming conventions.
+var corpus = map[string][]string{
+	"bat": {
+		"bat-v0.24.0-aarch64-apple-darwin.tar.gz", "bat-v0.24.0-aarch64-unknown-linux-gnu.tar.gz",
+		"bat-v0.24.0-arm-unknown-linux-gnueabihf.tar.gz", "bat-v0.24.0-i686-pc-windows-msvc.zip",
+		"bat-v0.24.0-i686-unknown-linux-gnu.tar.gz", "bat-v0.24.0-x86_64-apple-darwin.tar.gz",
+		"bat-v0.24.0-x86_64-pc-windows-gnu.zip", "bat-v0.24.0-x86_64-pc-windows-msvc.zip",
+		"bat-v0.24.0-x86_64-unknown-linux-gnu.tar.gz", "bat-v0.24.0-x86_64-unknown-linux-musl.tar.gz",
+		"bat_0.24.0_amd64.deb", "bat-musl_0.24.0_amd64.deb", "bat_0.24.0_arm64.deb",
+	},
+	"ripgrep": {
+		"ripgrep-14.1.0-aarch64-apple-darwin.tar.gz", "ripgrep-14.1.0-aarch64-apple-darwin.tar.gz.sha256",
+		"ripgrep-14.1.0-armv7-unknown-linux-gnueabihf.tar.gz", "ripgrep-14.1.0-i686-pc-windows-msvc.zip",
+		"ripgrep-14.1.0-x86_64-apple-darwin.tar.gz", "ripgrep-14.1.0-x86_64-pc-windows-gnu.zip",
+		"ripgrep-14.1.0-x86_64-pc-windows-msvc.zip", "ripgrep-14.1.0-x86_64-unknown-linux-musl.tar.gz",
+		"ripgrep_14.1.0-1_amd64.deb",
+	},
+	"gh": {
+		"gh_2.40.0_checksums.txt", "gh_2.40.0_linux_amd64.deb", "gh_2.40.0_linux_amd64.rpm",
+		"gh_2.40.0_linux_amd64.tar.gz", "gh_2.40.0_linux_arm64.tar.gz", "gh_2.40.0_macOS_amd64.zip",
+		"gh_2.40.0_macOS_arm64.zip", "gh_2.40.0_windows_amd64.msi", "gh_2.40.0_windows_amd64.zip",
+	},
+	"lazygit": {
+		"checksums.txt", "lazygit_0.40.2_Darwin_arm64.tar.gz", "lazygit_0.40.2_Darwin_x86_64.tar.gz",
+		"lazygit_0.40.2_Linux_arm64.tar.gz", "lazygit_0.40.2_Linux_x86_64.tar.gz", "lazygit_0.40.2_Windows_x86_64.zip",
+	},
+	"jq": {
+		"jq-1.7.1.tar.gz", "jq-1.7.1.zip", "jq-linux-amd64", "jq-linux-arm64", "jq-macos-amd64", "jq-macos-arm64",
+		"jq-windows-amd64.exe", "jq-linux-i386", "sha256sum.txt",
+	},
+	"k9s": {
+		"checksums.sha256", "k9s_Darwin_amd64.tar.gz", "k9s_Darwin_arm64.tar.gz", "k9s_Linux_amd64.tar.gz",
+		"k9s_Linux_arm64.tar.gz", "k9s_Windows_amd64.zip", "k9s_linux_amd64.deb",
+	},
+	"goreleaser": {
+		"checksums.txt", "goreleaser_Darwin_all.tar.gz", "goreleaser_Linux_arm64.tar.gz",
+		"goreleaser_Linux_x86_64.tar.gz", "goreleaser_Windows_x86_64.zip", "goreleaser-1.0.0.sbom.json",
+	},
+	"fd": {
+		"fd-v9.0.0-aarch64-apple-darwin.tar.gz", "fd-v9.0.0-x86_64-apple-darwin.tar.gz",
+		"fd-v9.0.0-x86_64-unknown-linux-musl.tar.gz", "fd-v9.0.0-x86_64-unknown-linux-gnu.tar.gz",
+		"fd-v9.0.0-x86_64-pc-windows-msvc.zip", "fd_9.0.0_amd64.deb",
+	},
+	"onlyintel-mac": { // only an x86_64 mac build: arm Macs run it under Rosetta
+		"tool-darwin-x86_64.tar.gz", "tool-linux-x86_64.tar.gz",
+	},
+	"universal-mac": {
+		"tool_1.0_darwin_universal.tar.gz", "tool_1.0_linux_amd64.tar.gz",
+	},
+	"xz-only": {
+		"tool-1.0-linux-x86_64.tar.xz", "tool-1.0-darwin-arm64.tar.gz",
+	},
+}
+
+func TestSelectCorpus(t *testing.T) {
+	tests := []struct {
+		repo string
+		p    platform.Platform
+		want string
+	}{
+		{"bat", darwinARM, "bat-v0.24.0-aarch64-apple-darwin.tar.gz"},
+		{"bat", darwinAMD, "bat-v0.24.0-x86_64-apple-darwin.tar.gz"},
+		{"bat", linuxAMD, "bat-v0.24.0-x86_64-unknown-linux-musl.tar.gz"},
+		{"bat", linuxARM, "bat-v0.24.0-aarch64-unknown-linux-gnu.tar.gz"},
+		{"bat", winAMD, "bat-v0.24.0-x86_64-pc-windows-msvc.zip"},
+		{"ripgrep", darwinARM, "ripgrep-14.1.0-aarch64-apple-darwin.tar.gz"},
+		{"ripgrep", linuxAMD, "ripgrep-14.1.0-x86_64-unknown-linux-musl.tar.gz"},
+		{"ripgrep", winAMD, "ripgrep-14.1.0-x86_64-pc-windows-msvc.zip"},
+		{"gh", darwinARM, "gh_2.40.0_macOS_arm64.zip"},
+		{"gh", linuxAMD, "gh_2.40.0_linux_amd64.tar.gz"},
+		{"gh", linuxARM, "gh_2.40.0_linux_arm64.tar.gz"},
+		{"gh", winAMD, "gh_2.40.0_windows_amd64.zip"},
+		{"lazygit", darwinARM, "lazygit_0.40.2_Darwin_arm64.tar.gz"},
+		{"lazygit", linuxAMD, "lazygit_0.40.2_Linux_x86_64.tar.gz"},
+		{"lazygit", winAMD, "lazygit_0.40.2_Windows_x86_64.zip"},
+		{"jq", darwinARM, "jq-macos-arm64"},
+		{"jq", linuxAMD, "jq-linux-amd64"},
+		{"jq", linuxARM, "jq-linux-arm64"},
+		{"jq", winAMD, "jq-windows-amd64.exe"},
+		{"k9s", darwinARM, "k9s_Darwin_arm64.tar.gz"},
+		{"k9s", linuxAMD, "k9s_Linux_amd64.tar.gz"},
+		{"goreleaser", darwinARM, "goreleaser_Darwin_all.tar.gz"},
+		{"goreleaser", darwinAMD, "goreleaser_Darwin_all.tar.gz"},
+		{"goreleaser", linuxAMD, "goreleaser_Linux_x86_64.tar.gz"},
+		{"fd", linuxAMD, "fd-v9.0.0-x86_64-unknown-linux-musl.tar.gz"},
+		{"fd", darwinARM, "fd-v9.0.0-aarch64-apple-darwin.tar.gz"},
+		{"onlyintel-mac", darwinARM, "tool-darwin-x86_64.tar.gz"},
+		{"universal-mac", darwinARM, "tool_1.0_darwin_universal.tar.gz"},
+		{"universal-mac", darwinAMD, "tool_1.0_darwin_universal.tar.gz"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.repo+"/"+tc.p.String(), func(t *testing.T) {
+			got, err := Select(mk(corpus[tc.repo]...), tc.p, "")
+			if err != nil {
+				t.Fatalf("error: %v", err)
+			}
+			if got.Asset.Name != tc.want {
+				t.Errorf("got %q, want %q", got.Asset.Name, tc.want)
+			}
+		})
+	}
+}
+
+func TestRosettaFlag(t *testing.T) {
+	got, err := Select(mk(corpus["onlyintel-mac"]...), darwinARM, "")
+	if err != nil || !got.Rosetta {
+		t.Fatalf("expected Rosetta selection, got %+v err=%v", got, err)
+	}
+	got, _ = Select(mk(corpus["bat"]...), darwinARM, "")
+	if got.Rosetta {
+		t.Error("native arm64 asset must not be flagged as Rosetta")
+	}
+}
+
+func TestSelectErrors(t *testing.T) {
+	t.Run("no match for platform", func(t *testing.T) {
+		_, err := Select(mk(corpus["lazygit"]...), platform.Platform{OS: "freebsd", Arch: "amd64"}, "")
+		var nm *NoMatchError
+		if !errors.As(err, &nm) {
+			t.Fatalf("want NoMatchError, got %v", err)
+		}
+	})
+	t.Run("arch missing on linux", func(t *testing.T) {
+		_, err := Select(mk("tool-linux-amd64.tar.gz"), linuxARM, "")
+		var nm *NoMatchError
+		if !errors.As(err, &nm) {
+			t.Fatalf("want NoMatchError, got %v", err)
+		}
+	})
+	t.Run("source tarball is not a fallback", func(t *testing.T) {
+		_, err := Select(mk("tool-1.0.tar.gz", "tool-linux-amd64.tar.gz"), darwinARM, "")
+		var nm *NoMatchError
+		if !errors.As(err, &nm) {
+			t.Fatalf("source archive must not be picked, got %v", err)
+		}
+	})
+	t.Run("unsupported format reported", func(t *testing.T) {
+		_, err := Select(mk(corpus["xz-only"]...), linuxAMD, "")
+		var nm *NoMatchError
+		if !errors.As(err, &nm) || len(nm.Unsupported) != 1 {
+			t.Fatalf("want NoMatchError listing the .tar.xz, got %v", err)
+		}
+	})
+	t.Run("ambiguous tie", func(t *testing.T) {
+		_, err := Select(mk("tool-linux-amd64.tar.gz", "tool-linux-amd64.zip"), linuxAMD, "")
+		var am *AmbiguousError
+		if !errors.As(err, &am) || len(am.Candidates) != 2 {
+			t.Fatalf("want AmbiguousError with 2 candidates, got %v", err)
+		}
+	})
+	t.Run("only ancillary files", func(t *testing.T) {
+		_, err := Select(mk("checksums.txt", "tool.sbom.json", "tool_1.0_amd64.deb"), linuxAMD, "")
+		if err == nil {
+			t.Fatal("expected error")
+		}
+	})
+}
+
+func TestSingleOSlessAsset(t *testing.T) {
+	got, err := Select(mk("install-tool", "checksums.txt"), linuxAMD, "")
+	if err != nil || got.Asset.Name != "install-tool" {
+		t.Fatalf("got %+v err=%v", got, err)
+	}
+}
+
+func TestInstallerScriptNotSelected(t *testing.T) {
+	_, err := Select(mk("install.sh", "tool-linux-arm64.tar.gz"), linuxAMD, "")
+	if err == nil {
+		t.Fatal("scripts and other-arch assets must not be selected")
+	}
+}
+
+func TestGlobOverride(t *testing.T) {
+	got, err := Select(mk(corpus["bat"]...), linuxAMD, "*gnu.tar.gz")
+	var am *AmbiguousError
+	if !errors.As(err, &am) {
+		t.Fatalf("glob matching several should be ambiguous, got %+v %v", got, err)
+	}
+	got, err = Select(mk(corpus["bat"]...), linuxAMD, "bat-v0.24.0-x86_64-unknown-linux-gnu.tar.gz")
+	if err != nil || got.Asset.Name != "bat-v0.24.0-x86_64-unknown-linux-gnu.tar.gz" {
+		t.Fatalf("exact glob failed: %+v %v", got, err)
+	}
+	if _, err = Select(mk(corpus["bat"]...), linuxAMD, "nothing*"); err == nil {
+		t.Fatal("expected no match")
+	}
+	if _, err = Select(mk("a"), linuxAMD, "["); err == nil {
+		t.Fatal("expected bad pattern error")
+	}
+}

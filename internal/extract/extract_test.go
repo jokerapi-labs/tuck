@@ -1,0 +1,222 @@
+package extract
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+type entry struct {
+	name   string
+	body   string
+	mode   int64
+	typ    byte
+	target string
+}
+
+func makeTarGz(t *testing.T, entries []entry) string {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, e := range entries {
+		typ := e.typ
+		if typ == 0 {
+			typ = tar.TypeReg
+		}
+		h := &tar.Header{Name: e.name, Mode: e.mode, Typeflag: typ, Linkname: e.target, Size: int64(len(e.body))}
+		if typ != tar.TypeReg {
+			h.Size = 0
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if typ == tar.TypeReg {
+			tw.Write([]byte(e.body))
+		}
+	}
+	tw.Close()
+	gz.Close()
+	p := filepath.Join(t.TempDir(), "a.tar.gz")
+	os.WriteFile(p, buf.Bytes(), 0o644)
+	return p
+}
+
+func makeZip(t *testing.T, entries map[string]string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for n, b := range entries {
+		w, _ := zw.Create(n)
+		w.Write([]byte(b))
+	}
+	zw.Close()
+	p := filepath.Join(t.TempDir(), "a.zip")
+	os.WriteFile(p, buf.Bytes(), 0o644)
+	return p
+}
+
+func TestExtractTarGz(t *testing.T) {
+	src := makeTarGz(t, []entry{
+		{name: "tool-1.0/", typ: tar.TypeDir, mode: 0o755},
+		{name: "tool-1.0/bin/tool", body: "#!/bin/sh\n", mode: 0o755},
+		{name: "tool-1.0/README", body: "hi", mode: 0o600},
+		{name: "tool-1.0/bin/alias", typ: tar.TypeSymlink, target: "tool"},
+	})
+	dest := t.TempDir()
+	if err := Extract(src, "tool.tar.gz", dest, Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(dest, "tool-1.0/bin/tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o755 {
+		t.Errorf("exec mode lost: %v", fi.Mode())
+	}
+	fi, _ = os.Stat(filepath.Join(dest, "tool-1.0/README"))
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644 {
+		t.Errorf("non-exec file should be 0644, got %v", fi.Mode().Perm())
+	}
+	if _, err := os.Readlink(filepath.Join(dest, "tool-1.0/bin/alias")); err != nil {
+		t.Errorf("safe symlink should be kept: %v", err)
+	}
+}
+
+func TestExtractRejectsHostileTar(t *testing.T) {
+	tests := []struct {
+		name    string
+		entries []entry
+	}{
+		{"traversal", []entry{{name: "../evil", body: "x", mode: 0o644}}},
+		{"nested traversal", []entry{{name: "a/../../evil", body: "x", mode: 0o644}}},
+		{"absolute", []entry{{name: "/etc/evil", body: "x", mode: 0o644}}},
+		{"windows drive", []entry{{name: "C:/evil", body: "x", mode: 0o644}}},
+		{"backslash traversal", []entry{{name: `..\evil`, body: "x", mode: 0o644}}},
+		{"symlink out", []entry{{name: "link", typ: tar.TypeSymlink, target: "../../etc"}}},
+		{"symlink absolute", []entry{{name: "link", typ: tar.TypeSymlink, target: "/etc/passwd"}}},
+		{"symlink then write through", []entry{
+			{name: "d", typ: tar.TypeSymlink, target: "."},
+			{name: "d/../x", body: "x", mode: 0o644},
+		}},
+		{"hardlink outside", []entry{{name: "h", typ: tar.TypeLink, target: "../secret"}}},
+		{"hardlink absolute", []entry{{name: "h", typ: tar.TypeLink, target: "/etc/passwd"}}},
+		{"device file", []entry{{name: "dev", typ: tar.TypeChar}}},
+		{"fifo", []entry{{name: "pipe", typ: tar.TypeFifo}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			dest := filepath.Join(parent, "dest")
+			os.Mkdir(dest, 0o755)
+			err := Extract(makeTarGz(t, tc.entries), "a.tar.gz", dest, Limits{})
+			if !errors.Is(err, ErrUnsafe) {
+				t.Fatalf("want ErrUnsafe, got %v", err)
+			}
+			// Nothing may have been written outside dest.
+			ents, _ := os.ReadDir(parent)
+			if len(ents) != 1 {
+				t.Errorf("files escaped to parent: %v", ents)
+			}
+		})
+	}
+}
+
+func TestSymlinkParentEscape(t *testing.T) {
+	// A symlink to an inside directory is fine; writing via a symlink that was
+	// swapped to point outside must be refused even if created separately.
+	parent := t.TempDir()
+	dest := filepath.Join(parent, "dest")
+	os.Mkdir(dest, 0o755)
+	outside := filepath.Join(parent, "outside")
+	os.Mkdir(outside, 0o755)
+	if err := os.Symlink(outside, filepath.Join(dest, "d")); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	err := Extract(makeTarGz(t, []entry{{name: "d/file", body: "x", mode: 0o644}}), "a.tar.gz", dest, Limits{})
+	if !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("want ErrUnsafe, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "file")); err == nil {
+		t.Fatal("wrote through symlink")
+	}
+}
+
+func TestLimits(t *testing.T) {
+	big := strings.Repeat("A", 1<<20)
+	src := makeTarGz(t, []entry{{name: "big", body: big, mode: 0o644}})
+	if err := Extract(src, "a.tar.gz", t.TempDir(), Limits{MaxTotalBytes: 1 << 19, MaxFileBytes: 1 << 30, MaxFiles: 10}); !errors.Is(err, ErrUnsafe) {
+		t.Errorf("total limit not enforced: %v", err)
+	}
+	if err := Extract(src, "a.tar.gz", t.TempDir(), Limits{MaxTotalBytes: 1 << 30, MaxFileBytes: 1 << 19, MaxFiles: 10}); !errors.Is(err, ErrUnsafe) {
+		t.Errorf("file limit not enforced: %v", err)
+	}
+	many := []entry{}
+	for i := 0; i < 20; i++ {
+		many = append(many, entry{name: "f" + string(rune('a'+i)), body: "x", mode: 0o644})
+	}
+	if err := Extract(makeTarGz(t, many), "a.tar.gz", t.TempDir(), Limits{MaxTotalBytes: 1 << 30, MaxFileBytes: 1 << 30, MaxFiles: 5}); !errors.Is(err, ErrUnsafe) {
+		t.Errorf("file count limit not enforced: %v", err)
+	}
+}
+
+func TestZip(t *testing.T) {
+	dest := t.TempDir()
+	if err := Extract(makeZip(t, map[string]string{"tool.exe": "MZ", "docs/readme.txt": "hi"}), "x.zip", dest, Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "docs/readme.txt")); string(b) != "hi" {
+		t.Error("zip content wrong")
+	}
+	for _, bad := range []string{"../evil", "/abs", `..\evil`} {
+		d := t.TempDir()
+		if err := Extract(makeZip(t, map[string]string{bad: "x"}), "x.zip", d, Limits{}); !errors.Is(err, ErrUnsafe) {
+			t.Errorf("zip entry %q should be rejected, got %v", bad, err)
+		}
+	}
+}
+
+func TestRawAndGz(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "jq-linux-amd64")
+	os.WriteFile(src, []byte("ELF"), 0o644)
+	dest := t.TempDir()
+	if err := Extract(src, "jq-linux-amd64", dest, Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(dest, "jq-linux-amd64"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o755 {
+		t.Errorf("raw binary should be executable, got %v", fi.Mode().Perm())
+	}
+
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	gz.Write([]byte("BIN"))
+	gz.Close()
+	gzPath := filepath.Join(t.TempDir(), "tool-linux.gz")
+	os.WriteFile(gzPath, buf.Bytes(), 0o644)
+	dest2 := t.TempDir()
+	if err := Extract(gzPath, "tool-linux.gz", dest2, Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest2, "tool-linux")); string(b) != "BIN" {
+		t.Error("gz content wrong")
+	}
+}
+
+func TestCorruptArchive(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.tar.gz")
+	os.WriteFile(p, []byte("not gzip"), 0o644)
+	if err := Extract(p, "a.tar.gz", t.TempDir(), Limits{}); err == nil {
+		t.Fatal("expected error")
+	}
+}

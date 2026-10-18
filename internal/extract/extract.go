@@ -1,0 +1,334 @@
+// Package extract unpacks release archives safely.
+//
+// Archives are untrusted input. Extraction rejects path traversal, absolute
+// paths, links that point outside the destination, special files, and archives
+// that exceed size or file-count limits. Only the executable bit of file modes
+// is preserved.
+package extract
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"compress/bzip2"
+	"compress/gzip"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Limits bound extraction to defeat decompression bombs.
+type Limits struct {
+	MaxTotalBytes int64 // across all files
+	MaxFileBytes  int64 // any single file
+	MaxFiles      int
+}
+
+// DefaultLimits are generous for real tools and tight enough to stop bombs.
+var DefaultLimits = Limits{MaxTotalBytes: 2 << 30, MaxFileBytes: 1 << 30, MaxFiles: 50000}
+
+// ErrUnsafe wraps rejections of hostile archive content.
+var ErrUnsafe = errors.New("unsafe archive")
+
+func unsafef(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrUnsafe, fmt.Sprintf(format, a...))
+}
+
+// Extract unpacks src into dest (which must exist and be empty or fresh),
+// choosing the format from name's extension. Bare executables and single-file
+// .gz are copied to dest under their own (de-suffixed) name.
+func Extract(src, name, dest string, lim Limits) error {
+	if lim == (Limits{}) {
+		lim = DefaultLimits
+	}
+	root, err := filepath.EvalSymlinks(dest)
+	if err != nil {
+		return err
+	}
+	w := &writer{root: root, lim: lim}
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasSuffix(lower, ".zip"):
+		return w.zip(src)
+	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
+		return w.tarFile(src, func(r io.Reader) (io.Reader, error) { return gzip.NewReader(r) })
+	case strings.HasSuffix(lower, ".tar.bz2"), strings.HasSuffix(lower, ".tbz2"):
+		return w.tarFile(src, func(r io.Reader) (io.Reader, error) { return bzip2.NewReader(r), nil })
+	case strings.HasSuffix(lower, ".tar"):
+		return w.tarFile(src, func(r io.Reader) (io.Reader, error) { return r, nil })
+	case strings.HasSuffix(lower, ".gz"):
+		return w.gzFile(src, strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)))
+	default:
+		return w.raw(src, filepath.Base(name))
+	}
+}
+
+type writer struct {
+	root  string
+	lim   Limits
+	files int
+	bytes int64
+}
+
+// target validates an archive entry name and returns its absolute destination.
+func (w *writer) target(name string) (string, error) {
+	n := strings.ReplaceAll(name, "\\", "/")
+	if n == "" || strings.HasPrefix(n, "/") || (len(n) >= 2 && n[1] == ':') {
+		return "", unsafef("absolute path %q", name)
+	}
+	for _, part := range strings.Split(n, "/") {
+		if part == ".." {
+			return "", unsafef("path traversal in %q", name)
+		}
+	}
+	clean := filepath.Join(w.root, filepath.FromSlash(n))
+	if clean != w.root && !strings.HasPrefix(clean, w.root+string(filepath.Separator)) {
+		return "", unsafef("path escapes destination: %q", name)
+	}
+	return clean, nil
+}
+
+// mkParents creates parent directories, refusing to traverse symlinks that
+// leave the destination.
+func (w *writer) mkParents(path string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	if real != w.root && !strings.HasPrefix(real, w.root+string(filepath.Separator)) {
+		return unsafef("entry would be written outside the destination via a symlink")
+	}
+	return nil
+}
+
+func (w *writer) count() error {
+	w.files++
+	if w.files > w.lim.MaxFiles {
+		return unsafef("more than %d entries", w.lim.MaxFiles)
+	}
+	return nil
+}
+
+func exeMode(m fs.FileMode) fs.FileMode {
+	if m&0o111 != 0 {
+		return 0o755
+	}
+	return 0o644
+}
+
+func (w *writer) writeFile(path string, r io.Reader, mode fs.FileMode) error {
+	if err := w.mkParents(path); err != nil {
+		return err
+	}
+	// Never write through an existing symlink.
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return unsafef("refusing to write through symlink %s", filepath.Base(path))
+		}
+		if fi.IsDir() {
+			return unsafef("file entry collides with directory %s", filepath.Base(path))
+		}
+		_ = os.Remove(path) // duplicate entry: last one wins
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, exeMode(mode))
+	if err != nil {
+		return err
+	}
+	limit := w.lim.MaxFileBytes
+	if rem := w.lim.MaxTotalBytes - w.bytes; rem < limit {
+		limit = rem
+	}
+	n, err := io.Copy(f, io.LimitReader(r, limit+1))
+	cerr := f.Close()
+	if err != nil {
+		return err
+	}
+	if cerr != nil {
+		return cerr
+	}
+	w.bytes += n
+	if n > limit {
+		return unsafef("archive exceeds size limit (possible decompression bomb)")
+	}
+	return os.Chmod(path, exeMode(mode))
+}
+
+func (w *writer) symlink(path, target string) error {
+	if filepath.IsAbs(target) || strings.HasPrefix(strings.ReplaceAll(target, "\\", "/"), "/") {
+		return unsafef("absolute symlink target %q", target)
+	}
+	resolved := filepath.Join(filepath.Dir(path), filepath.FromSlash(strings.ReplaceAll(target, "\\", "/")))
+	if resolved != w.root && !strings.HasPrefix(resolved, w.root+string(filepath.Separator)) {
+		return unsafef("symlink %q points outside the archive", target)
+	}
+	if err := w.mkParents(path); err != nil {
+		return err
+	}
+	_ = os.Remove(path)
+	return os.Symlink(filepath.FromSlash(strings.ReplaceAll(target, "\\", "/")), path)
+}
+
+func (w *writer) tarFile(src string, wrap func(io.Reader) (io.Reader, error)) error {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	r, err := wrap(f)
+	if err != nil {
+		return fmt.Errorf("reading archive: %w", err)
+	}
+	if c, ok := r.(io.Closer); ok {
+		defer c.Close()
+	}
+	tr := tar.NewReader(r)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading archive: %w", err)
+		}
+		if err := w.count(); err != nil {
+			return err
+		}
+		switch h.Typeflag {
+		case tar.TypeXGlobalHeader:
+			continue
+		case tar.TypeDir:
+			p, err := w.target(h.Name)
+			if err != nil {
+				return err
+			}
+			if err := w.mkParents(filepath.Join(p, "x")); err != nil {
+				return err
+			}
+		case tar.TypeReg, tar.TypeRegA:
+			p, err := w.target(h.Name)
+			if err != nil {
+				return err
+			}
+			if err := w.writeFile(p, tr, fs.FileMode(h.Mode)); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			p, err := w.target(h.Name)
+			if err != nil {
+				return err
+			}
+			if err := w.symlink(p, h.Linkname); err != nil {
+				return err
+			}
+		case tar.TypeLink:
+			p, err := w.target(h.Name)
+			if err != nil {
+				return err
+			}
+			lt, err := w.target(h.Linkname)
+			if err != nil {
+				return err
+			}
+			// Materialize hard links as copies so they can't alias files outside.
+			src, err := os.Open(lt)
+			if err != nil {
+				return unsafef("hard link to missing target %q", h.Linkname)
+			}
+			err = w.writeFile(p, src, fs.FileMode(h.Mode))
+			src.Close()
+			if err != nil {
+				return err
+			}
+		default:
+			return unsafef("unsupported entry type %q for %q", string(h.Typeflag), h.Name)
+		}
+	}
+}
+
+func (w *writer) zip(src string) error {
+	zr, err := zip.OpenReader(src)
+	if err != nil {
+		return fmt.Errorf("reading archive: %w", err)
+	}
+	defer zr.Close()
+	for _, zf := range zr.File {
+		if err := w.count(); err != nil {
+			return err
+		}
+		p, err := w.target(zf.Name)
+		if err != nil {
+			return err
+		}
+		mode := zf.Mode()
+		switch {
+		case mode.IsDir() || strings.HasSuffix(zf.Name, "/"):
+			if err := w.mkParents(filepath.Join(p, "x")); err != nil {
+				return err
+			}
+		case mode&fs.ModeSymlink != 0:
+			rc, err := zf.Open()
+			if err != nil {
+				return err
+			}
+			b, err := io.ReadAll(io.LimitReader(rc, 4096))
+			rc.Close()
+			if err != nil {
+				return err
+			}
+			if err := w.symlink(p, string(b)); err != nil {
+				return err
+			}
+		case mode.IsRegular():
+			rc, err := zf.Open()
+			if err != nil {
+				return err
+			}
+			err = w.writeFile(p, rc, mode)
+			rc.Close()
+			if err != nil {
+				return err
+			}
+		default:
+			return unsafef("unsupported entry type for %q", zf.Name)
+		}
+	}
+	return nil
+}
+
+func (w *writer) gzFile(src, name string) error {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gr, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("reading archive: %w", err)
+	}
+	defer gr.Close()
+	p, err := w.target(name)
+	if err != nil {
+		return err
+	}
+	return w.writeFile(p, gr, 0o755)
+}
+
+func (w *writer) raw(src, name string) error {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	p, err := w.target(name)
+	if err != nil {
+		return err
+	}
+	return w.writeFile(p, f, 0o755)
+}

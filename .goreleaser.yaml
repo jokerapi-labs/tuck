@@ -1,0 +1,19 @@
+version: 2
+project_name: tuck
+builds:
+  - main: ./cmd/tuck
+    binary: tuck
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.Commit}} -X main.date={{.Date}}
+archives:
+  - formats: [tar.gz]
+    name_template: "tuck_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, NOTICE, README.md]
+checksum:
+  name_template: "tuck_{{ .Version }}_checksums.txt"
+changelog:
+  sort: asc

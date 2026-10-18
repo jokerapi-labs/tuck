@@ -1,0 +1,15 @@
+{
+  "$schema": "https://tuck.jokerapi.com/schema/v1.json",
+  "manifestVersion": 1,
+  "name": "myscript",
+  "description": "A portable shell script distributed as a release asset",
+  "license": "MIT",
+  "bin": ["myscript"],
+  "assets": {
+    "darwin-arm64": "myscript-{version}.tar.gz",
+    "darwin-x64": "myscript-{version}.tar.gz",
+    "linux-x64": "myscript-{version}.tar.gz",
+    "linux-arm64": "myscript-{version}.tar.gz"
+  },
+  "checksums": "SHA256SUMS"
+}
