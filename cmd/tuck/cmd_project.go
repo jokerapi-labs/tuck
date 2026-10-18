@@ -339,7 +339,7 @@ is re-resolved and tuck.lock is never modified.`,
 						firstErr = r.Err
 					}
 					a.p.Errorf(fmt.Sprintf("%s: %v", r.Tool, r.Err))
-					out = append(out, js{r.Tool, r.Tag, "error", r.Err.Error()})
+					out = append(out, js{r.Tool, r.Tag, "error", errText(r.Err)})
 				case r.Skipped:
 					a.p.Infof("%s %s already installed", r.Tool, r.Tag)
 					out = append(out, js{r.Tool, r.Tag, "up-to-date", ""})

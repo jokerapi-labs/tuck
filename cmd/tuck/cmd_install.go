@@ -12,6 +12,7 @@ import (
 	"github.com/jokerapi-labs/tuck/internal/install"
 	"github.com/jokerapi-labs/tuck/internal/spec"
 	"github.com/jokerapi-labs/tuck/internal/state"
+	"github.com/jokerapi-labs/tuck/internal/ui"
 )
 
 func (a *app) pathHint() {
@@ -357,7 +358,7 @@ func (a *app) cmdUp() *cobra.Command {
 			for _, r := range results {
 				j := updateJSON{Package: r.Pkg.Spec, From: r.From, To: r.To, Status: r.Status}
 				if r.Err != nil {
-					j.Error = r.Err.Error()
+					j.Error = errText(r.Err)
 					failed = true
 					if firstErr == nil {
 						firstErr = r.Err
@@ -372,7 +373,7 @@ func (a *app) cmdUp() *cobra.Command {
 				case engine.StatusPinned:
 					note = a.p.Dim("pinned at " + r.To)
 				case engine.StatusError:
-					note = a.p.Red(firstLine(r.Err.Error()))
+					note = a.p.Red(firstLine(errText(r.Err)))
 				}
 				to := r.To
 				if r.Status == engine.StatusCurrent || r.Status == engine.StatusPinned {
@@ -421,7 +422,7 @@ func (a *app) cmdUp() *cobra.Command {
 					a.p.Errorf(fmt.Sprintf("%s: %v", r.Pkg.Spec, err))
 					for k := range js {
 						if js[k].Package == r.Pkg.Spec {
-							js[k].Status, js[k].Error = engine.StatusError, err.Error()
+							js[k].Status, js[k].Error = engine.StatusError, errText(err)
 						}
 					}
 					continue
@@ -448,6 +449,9 @@ func (a *app) cmdUp() *cobra.Command {
 }
 
 func firstLine(s string) string { return strings.SplitN(s, "\n", 2)[0] }
+
+// errText is an error message safe for any output, including --json.
+func errText(err error) string { return ui.Redact(err.Error()) }
 
 func (a *app) cmdList() *cobra.Command {
 	return &cobra.Command{

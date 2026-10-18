@@ -131,6 +131,75 @@ func TestExtractRejectsHostileTar(t *testing.T) {
 	}
 }
 
+// Lexically each of these links stays inside the destination; on disk they
+// do not, because "l2/.." is the parent of wherever l2 really points.
+func TestSymlinkChainsCannotEscape(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("archive symlinks are skipped on Windows")
+	}
+	chain := []entry{
+		{name: "l2", typ: tar.TypeSymlink, target: "."},
+		{name: "l1", typ: tar.TypeSymlink, target: "l2/.."},
+	}
+	tests := map[string][]entry{
+		"link resolves outside":          chain,
+		"directory created through link": append(chain[:2:2], entry{name: "l1/made/x", body: "x", mode: 0o644}),
+		"hard link read through link":    append(chain[:2:2], entry{name: "h", typ: tar.TypeLink, target: "l1/secret"}),
+		"later entry retargets link": {
+			{name: "l1", typ: tar.TypeSymlink, target: "x/.."},
+			{name: "x", typ: tar.TypeSymlink, target: "."},
+		},
+		"hard link to a symlink": {
+			{name: "s", typ: tar.TypeSymlink, target: "."},
+			{name: "h", typ: tar.TypeLink, target: "s"},
+		},
+		"file inside a symlinked directory": {
+			{name: "real/", typ: tar.TypeDir, mode: 0o755},
+			{name: "alias", typ: tar.TypeSymlink, target: "real"},
+			{name: "alias/x", body: "x", mode: 0o644},
+		},
+	}
+	for name, entries := range tests {
+		t.Run(name, func(t *testing.T) {
+			parent := t.TempDir()
+			dest := filepath.Join(parent, "dest")
+			os.Mkdir(dest, 0o755)
+			os.WriteFile(filepath.Join(parent, "secret"), []byte("s3cret"), 0o600)
+			err := Extract(makeTarGz(t, entries), "a.tar.gz", dest, Limits{})
+			if !errors.Is(err, ErrUnsafe) {
+				t.Fatalf("want ErrUnsafe, got %v", err)
+			}
+			if ents, _ := os.ReadDir(parent); len(ents) != 2 {
+				t.Errorf("files escaped to parent: %v", ents)
+			}
+			if b, _ := os.ReadFile(filepath.Join(dest, "h")); len(b) > 0 {
+				t.Errorf("hard link copied %q from outside", b)
+			}
+		})
+	}
+}
+
+func TestDanglingSymlinkIsDropped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("archive symlinks are skipped on Windows")
+	}
+	dest := t.TempDir()
+	src := makeTarGz(t, []entry{
+		{name: "tool", body: "#!/bin/sh\n", mode: 0o755},
+		{name: "gone", typ: tar.TypeSymlink, target: "missing"},
+		{name: "ok", typ: tar.TypeSymlink, target: "tool"},
+	})
+	if err := Extract(src, "a.tar.gz", dest, Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, "gone")); err == nil {
+		t.Error("dangling link kept")
+	}
+	if _, err := os.Stat(filepath.Join(dest, "ok")); err != nil {
+		t.Errorf("valid link dropped: %v", err)
+	}
+}
+
 func TestSymlinkParentEscape(t *testing.T) {
 	// A symlink to an inside directory is fine; writing via a symlink that was
 	// swapped to point outside must be refused even if created separately.

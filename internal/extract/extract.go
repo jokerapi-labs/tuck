@@ -53,6 +53,13 @@ func Extract(src, name, dest string, lim Limits) error {
 		return err
 	}
 	w := &writer{root: root, lim: lim, windows: runtime.GOOS == "windows"}
+	if err := w.extract(src, name); err != nil {
+		return err
+	}
+	return w.checkLinks()
+}
+
+func (w *writer) extract(src, name string) error {
 	lower := strings.ToLower(name)
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
@@ -97,6 +104,11 @@ type writer struct {
 	lim     Limits
 	files   int
 	bytes   int64
+	links   []string // symlinks created, checked once extraction ends
+}
+
+func (w *writer) inside(p string) bool {
+	return p == w.root || strings.HasPrefix(p, w.root+string(filepath.Separator))
 }
 
 // target validates an archive entry name and returns its absolute destination.
@@ -149,19 +161,82 @@ func windowsName(part string) error {
 	return nil
 }
 
-// mkParents creates parent directories, refusing to traverse symlinks that
-// leave the destination.
+// mkParents creates the parent directories of path one at a time, and never
+// through a symlink. Where a symlink points can depend on entries that come
+// later in the archive, so entries are only ever written below real
+// directories.
 func (w *writer) mkParents(path string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+	return w.mkDirs(filepath.Dir(path))
+}
+
+func (w *writer) mkDirs(dir string) error {
+	rel, err := filepath.Rel(w.root, dir)
+	if err != nil || !w.inside(dir) {
+		return unsafef("path escapes destination")
 	}
-	real, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return err
+	cur := w.root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "." || part == "" {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if err := os.Mkdir(cur, 0o755); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case fi.Mode()&os.ModeSymlink != 0:
+			return unsafef("entry inside symlinked directory %s", filepath.Base(cur))
+		case !fi.IsDir():
+			return unsafef("entry inside file %s", filepath.Base(cur))
+		}
 	}
-	if real != w.root && !strings.HasPrefix(real, w.root+string(filepath.Separator)) {
-		return unsafef("entry would be written outside the destination via a symlink")
+	return nil
+}
+
+// regularInside reports whether path is a regular file reached without
+// following any symlink.
+func (w *writer) regularInside(path string) bool {
+	rel, err := filepath.Rel(w.root, path)
+	if err != nil || !w.inside(path) {
+		return false
+	}
+	cur := w.root
+	parts := strings.Split(rel, string(filepath.Separator))
+	for i, part := range parts {
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+		if i == len(parts)-1 {
+			return fi.Mode().IsRegular()
+		}
+	}
+	return false
+}
+
+// checkLinks runs once every entry is in place, when symlink targets can no
+// longer change. A link must resolve inside the destination; dangling links
+// are removed.
+func (w *writer) checkLinks() error {
+	for _, l := range w.links {
+		real, err := filepath.EvalSymlinks(l)
+		if errors.Is(err, fs.ErrNotExist) {
+			if err := os.Remove(l); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return unsafef("symlink %s does not resolve: %v", filepath.Base(l), err)
+		}
+		if !w.inside(real) {
+			return unsafef("symlink %s points outside the archive", filepath.Base(l))
+		}
 	}
 	return nil
 }
@@ -223,16 +298,22 @@ func (w *writer) symlink(path, target string) error {
 		return unsafef("absolute symlink target %q", target)
 	}
 	resolved := filepath.Join(filepath.Dir(path), filepath.FromSlash(strings.ReplaceAll(target, "\\", "/")))
-	if resolved != w.root && !strings.HasPrefix(resolved, w.root+string(filepath.Separator)) {
+	if !w.inside(resolved) {
 		return unsafef("symlink %q points outside the archive", target)
 	}
 	if err := w.mkParents(path); err != nil {
 		return err
 	}
+	if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
+		return unsafef("symlink entry collides with directory %s", filepath.Base(path))
+	}
 	_ = os.Remove(path)
 	err := os.Symlink(filepath.FromSlash(strings.ReplaceAll(target, "\\", "/")), path)
 	if err != nil && w.windows {
 		return nil // Windows needs a privilege for symlinks; archive links are only conveniences
+	}
+	if err == nil {
+		w.links = append(w.links, path)
 	}
 	return err
 }
@@ -270,7 +351,7 @@ func (w *writer) tarFile(src string, wrap func(io.Reader) (io.Reader, error)) er
 			if err != nil {
 				return err
 			}
-			if err := w.mkParents(filepath.Join(p, "x")); err != nil {
+			if err := w.mkDirs(p); err != nil {
 				return err
 			}
 		case tar.TypeReg, tar.TypeRegA:
@@ -298,7 +379,11 @@ func (w *writer) tarFile(src string, wrap func(io.Reader) (io.Reader, error)) er
 			if err != nil {
 				return err
 			}
-			// Materialize hard links as copies so they can't alias files outside.
+			// Materialize hard links as copies so they can't alias files
+			// outside, and only of regular files already extracted.
+			if !w.regularInside(lt) {
+				return unsafef("hard link to missing or non-regular target %q", h.Linkname)
+			}
 			src, err := os.Open(lt)
 			if err != nil {
 				return unsafef("hard link to missing target %q", h.Linkname)
@@ -331,7 +416,7 @@ func (w *writer) zip(src string) error {
 		mode := zf.Mode()
 		switch {
 		case mode.IsDir() || strings.HasSuffix(zf.Name, "/"):
-			if err := w.mkParents(filepath.Join(p, "x")); err != nil {
+			if err := w.mkDirs(p); err != nil {
 				return err
 			}
 		case mode&fs.ModeSymlink != 0:

@@ -422,7 +422,7 @@ Tokens are looked up in this order:
 						r.Login = id.Login
 						cell += a.p.Green("  ✓ " + id.Login)
 					} else {
-						r.Error = firstLine(err.Error())
+						r.Error = firstLine(errText(err))
 						cell += a.p.Red("  ✗ " + r.Error)
 					}
 				}

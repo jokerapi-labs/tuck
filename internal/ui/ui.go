@@ -192,7 +192,7 @@ func (p *Printer) Table(header []string, rows [][]string) {
 	for _, r := range rows {
 		cells := make([]string, len(r))
 		for i, c := range r {
-			cells[i] = strings.NewReplacer("\t", " ", "\n", " ").Replace(Clean(c))
+			cells[i] = strings.NewReplacer("\t", " ", "\n", " ").Replace(Clean(Redact(c)))
 		}
 		fmt.Fprintln(tw, strings.Join(cells, "\t"))
 	}
