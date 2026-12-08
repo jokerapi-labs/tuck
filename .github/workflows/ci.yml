@@ -38,7 +38,11 @@ jobs:
             for arch in amd64 arm64; do GOOS=$os GOARCH=$arch go build -o /dev/null ./cmd/tuck; done
           done
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: YAML syntax (action.yml has no other check)
+        run: |
+          git ls-files -z '*.yml' '*.yaml' |
+            xargs -0 -n1 python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))'
       - name: shellcheck
         run: shellcheck install.sh
       - name: goreleaser config

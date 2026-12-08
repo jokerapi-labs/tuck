@@ -254,6 +254,14 @@ func TestZip(t *testing.T) {
 	}
 }
 
+// exe is the name a bare executable gets on this system.
+func exe(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
 func TestRawAndGz(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "jq-linux-amd64")
 	os.WriteFile(src, []byte("ELF"), 0o644)
@@ -261,7 +269,7 @@ func TestRawAndGz(t *testing.T) {
 	if err := Extract(src, "jq-linux-amd64", dest, Limits{}); err != nil {
 		t.Fatal(err)
 	}
-	fi, err := os.Stat(filepath.Join(dest, "jq-linux-amd64"))
+	fi, err := os.Stat(filepath.Join(dest, exe("jq-linux-amd64")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +287,7 @@ func TestRawAndGz(t *testing.T) {
 	if err := Extract(gzPath, "tool-linux.gz", dest2, Limits{}); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dest2, "tool-linux")); string(b) != "BIN" {
+	if b, _ := os.ReadFile(filepath.Join(dest2, exe("tool-linux"))); string(b) != "BIN" {
 		t.Error("gz content wrong")
 	}
 }
@@ -350,7 +358,7 @@ func TestXZAndBzip2(t *testing.T) {
 	if err := Extract(writeTmp(t, "b.xz", one.Bytes()), "tool_linux_amd64.xz", dest, Limits{}); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dest, "tool_linux_amd64")); string(b) != "binary" {
+	if b, _ := os.ReadFile(filepath.Join(dest, exe("tool_linux_amd64"))); string(b) != "binary" {
 		t.Errorf("xz content %q", b)
 	}
 
@@ -360,7 +368,7 @@ func TestXZAndBzip2(t *testing.T) {
 	if err := Extract(writeTmp(t, "c.bz2", bz), "restic_0.1_linux_amd64.bz2", dest, Limits{}); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dest, "restic_0.1_linux_amd64")); string(b) != "hi\n" {
+	if b, _ := os.ReadFile(filepath.Join(dest, exe("restic_0.1_linux_amd64"))); string(b) != "hi\n" {
 		t.Errorf("bz2 content %q", b)
 	}
 
