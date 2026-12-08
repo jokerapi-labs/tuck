@@ -130,3 +130,20 @@ func writeFlags(b *strings.Builder, fs *pflag.FlagSet) {
 		fmt.Fprintf(b, "| %s | %s |\n", name, desc)
 	})
 }
+
+// pflag takes a back-quoted word in a flag's description as the name of its
+// value, so a bool flag would look as if it needed one.
+func TestBoolFlagsShowNoValue(t *testing.T) {
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		c.Flags().VisitAll(func(f *pflag.Flag) {
+			if name, _ := pflag.UnquoteUsage(f); f.Value.Type() == "bool" && name != "" {
+				t.Errorf("%s --%s is shown as taking a value %q", c.CommandPath(), f.Name, name)
+			}
+		})
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(newRoot(&ui.Printer{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}))
+}

@@ -103,7 +103,7 @@ Private repositories need a token: see 'tuck auth --help'.`,
 	f.BoolVar(&allowUnverified, "allow-unverified", false, "install even if the release publishes no checksum (trust tier 0)")
 	f.BoolVar(&force, "force", false, "reinstall, take over a bin name, or accept a changed repository ID")
 	f.BoolVar(&dryRun, "dry-run", false, "show the plan without installing")
-	f.BoolVar(&pin, "pin", false, "pin to this exact version so `tuck up` leaves it alone")
+	f.BoolVar(&pin, "pin", false, "pin to this exact version, so upgrades leave it alone")
 	hf.register(cmd)
 	return cmd
 }
@@ -499,7 +499,7 @@ func (a *app) cmdPin() *cobra.Command {
 	return &cobra.Command{
 		Use:               "pin <package> [version]",
 		ValidArgsFunction: completeInstalled,
-		Short:             "Pin a package so `tuck up` leaves it alone",
+		Short:             "Pin a package so upgrades leave it alone",
 		Example: `  tuck pin ripgrep            keep the installed version
   tuck pin ripgrep 14.1.0     install and keep 14.1.0`,
 		Long: "Pin an installed package at its current version, or install and pin a specific version.",
