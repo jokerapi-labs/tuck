@@ -375,6 +375,19 @@ func TestCLIProjectLockAndSync(t *testing.T) {
 	if lb, _ := os.ReadFile("tuck.lock"); !strings.Contains(string(lb), `"host": "`+f.srv.URL+`"`) {
 		t.Fatalf("tuck.lock must record the host: %s", lb)
 	}
+	// A tool that cannot be locked is not left behind in tuck.toml, where it
+	// would make every frozen sync fail.
+	before, _ := os.ReadFile("tuck.toml")
+	beforeLock, _ := os.ReadFile("tuck.lock")
+	if _, _, err := run(t, "add", "corp:team/missing"); err == nil {
+		t.Fatal("adding a tool with no releases must fail")
+	}
+	if after, _ := os.ReadFile("tuck.toml"); string(after) != string(before) {
+		t.Fatalf("failed add changed tuck.toml:\n%s", after)
+	}
+	if after, _ := os.ReadFile("tuck.lock"); string(after) != string(beforeLock) {
+		t.Fatalf("failed add changed tuck.lock:\n%s", after)
+	}
 	// A teammate without the 'corp' alias can still sync.
 	run(t, "host", "remove", "corp")
 	if _, err := os.Stat("tuck.lock"); err != nil {

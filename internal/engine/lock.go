@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jokerapi-labs/tuck/internal/assets"
 	"github.com/jokerapi-labs/tuck/internal/config"
 	"github.com/jokerapi-labs/tuck/internal/fetch"
 	"github.com/jokerapi-labs/tuck/internal/platform"
@@ -118,38 +119,39 @@ func (e *Engine) lockTool(ctx context.Context, tool, ref string, platforms []str
 	if entry.Ref == "" {
 		entry.Ref = "latest"
 	}
-	var base *Plan
-	var key string
+	// Resolve the release once. Which platforms it publishes for does not
+	// matter here: a tool may lack builds for any of them, including the
+	// first one listed.
+	base, err := e.resolvePlan(ctx, target, s.Ref, PlanOpts{AllowUnverified: o.AllowUnverified})
+	if err != nil {
+		return entry, "", warns, err
+	}
+	key := base.Target.Key
+	entry.Tag, entry.Commit, entry.RepoID = base.Tag, base.Commit, base.RepoID
+	warns = append(warns, base.Warnings...)
 	for _, pk := range platforms {
 		pl, ok := platform.Parse(pk)
 		if !ok {
 			return entry, "", warns, fmt.Errorf("unknown platform %q in tuck.toml", pk)
 		}
-		var plan *Plan
-		if base != nil {
-			plan, err = e.BuildPlan(ctx, s, PlanOpts{Platform: &pl, AllowUnverified: o.AllowUnverified, Base: base})
-		} else {
-			plan, err = e.BuildPlanFor(ctx, target, s.Ref, PlanOpts{Platform: &pl, AllowUnverified: o.AllowUnverified})
-		}
+		plan, err := e.BuildPlan(ctx, s, PlanOpts{Platform: &pl, AllowUnverified: o.AllowUnverified, Base: base})
 		if err != nil {
-			if base != nil && isNoAsset(err) {
+			if isNoAsset(err) {
 				warns = append(warns, fmt.Sprintf("%s: no asset for %s (skipped)", tool, pk))
 				continue
 			}
-			var uv *UnverifiedError
-			if errors.As(err, &uv) {
-				return entry, "", warns, fmt.Errorf("%w\n(locking %s for %s)", err, tool, pk)
+			var amb *assets.AmbiguousError
+			if errors.As(err, &amb) {
+				warns = append(warns, fmt.Sprintf("%s: %s has several candidate assets (%s); skipped, so `tuck sync` will not install it there",
+					tool, pk, strings.Join(amb.Candidates, ", ")))
+				continue
 			}
-			if base == nil {
-				return entry, "", warns, err
-			}
-			warns = append(warns, fmt.Sprintf("%s: %s: %v (skipped)", tool, pk, firstLine(err)))
-			continue
+			// Anything else (no checksum, sources that disagree, a failed
+			// download) must not silently drop a platform from the lock.
+			return entry, "", warns, fmt.Errorf("%w\n(while locking %s)", err, pk)
 		}
-		if base == nil {
-			base = plan
-			key = plan.Target.Key
-			entry.Tag, entry.Commit, entry.RepoID, entry.Bins = plan.Tag, plan.Commit, plan.RepoID, plan.Bins
+		if entry.Bins == nil {
+			entry.Bins = plan.Bins
 		}
 		pLock := project.PlatformLock{Asset: plan.Asset.Name, URL: plan.Asset.URL, Trust: plan.Trust, Size: plan.Asset.Size}
 		if plan.Checksum != nil {
@@ -164,15 +166,16 @@ func (e *Engine) lockTool(ctx context.Context, tool, ref string, platforms []str
 		entry.Platforms[pk] = pLock
 		warns = append(warns, plan.Warnings...)
 	}
-	if base == nil || len(entry.Platforms) == 0 {
-		return entry, "", warns, fmt.Errorf("%s: no platform could be locked", tool)
+	if len(entry.Platforms) == 0 {
+		return entry, "", warns, fmt.Errorf("no platform could be locked (tried %s; see the warnings above)", strings.Join(platforms, ", "))
 	}
 	return entry, key, warns, nil
 }
 
 func isNoAsset(err error) bool {
 	m := err.Error()
-	return strings.Contains(m, "no release asset matches") || strings.Contains(m, "does not publish for")
+	var nm *assets.NoMatchError
+	return errors.As(err, &nm) || strings.Contains(m, "does not publish for") || strings.Contains(m, "manifest expects asset")
 }
 
 func firstLine(err error) string { return strings.SplitN(err.Error(), "\n", 2)[0] }
@@ -314,7 +317,7 @@ func (e *Engine) Sync(ctx context.Context, lock *project.Lock, only []string, o 
 		r := SyncResult{Tool: t.Spec, Tag: t.Tag}
 		pl, ok := t.Platforms[pk]
 		if !ok {
-			r.Err = fmt.Errorf("tuck.lock has no entry for %s; run `tuck lock` on a machine that can resolve it, or add %s to platforms", pk, pk)
+			r.Err = fmt.Errorf("tuck.lock has nothing for %s: either %s %s publishes no asset for it (`tuck lock` says so when it skips a platform), or %s is missing from `platforms` in tuck.toml (add it, then run `tuck lock`)", pk, t.Spec, t.Tag, pk)
 			out = append(out, r)
 			continue
 		}

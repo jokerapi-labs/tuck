@@ -74,7 +74,12 @@ url = "https://gitlab.corp.example"           # https only
 - `[tools]` keys are package specs (RFC-001) without a ref. Values are
   `"latest"` or an exact tag. Commit refs are not allowed.
 - `platforms` defaults to `darwin-arm64`, `darwin-x64`, `linux-x64`,
-  `linux-arm64`, `windows-x64`.
+  `linux-arm64`, `windows-x64`. The release is resolved once; then each
+  platform is locked if the release has an asset for it. A platform with no
+  asset, or with several equally good ones, is skipped with a warning (and
+  `tuck sync` there fails for that tool). Any other problem, such as a missing
+  or contradicting checksum, fails the whole lock. A tool with no lockable
+  platform fails too.
 - `[hosts]` entries MAY set only `type` and `url`. Credentials, token
   variables and `insecure` are user-only settings (RFC-004 §4).
 - Resolution inside a project uses only builtins, `[hosts]` and the user's

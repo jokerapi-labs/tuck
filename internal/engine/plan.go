@@ -98,15 +98,29 @@ func (e *Engine) BuildPlan(ctx context.Context, s spec.Spec, o PlanOpts) (*Plan,
 
 // BuildPlanFor plans an install for an already resolved target.
 func (e *Engine) BuildPlanFor(ctx context.Context, t Target, ref spec.Ref, o PlanOpts) (*Plan, error) {
+	if o.Expect != nil && o.Expect.URL != "" && !t.Authenticated && lockURLOwned(t, o.Expect) {
+		p := &Plan{Platform: e.Platform, AssetGlob: o.AssetGlob, Target: t}
+		if o.Platform != nil {
+			p.Platform = *o.Platform
+		}
+		return e.expectedPlan(ctx, p, o)
+	}
+	p, err := e.resolvePlan(ctx, t, ref, o)
+	if err != nil {
+		return nil, err
+	}
+	return e.finishPlan(ctx, p, o)
+}
+
+// resolvePlan does the platform-independent half of planning: the release,
+// tag, commit, repository ID and manifest. finishPlan then picks the asset and
+// checksum for one platform; `tuck lock` reuses one resolved plan (as
+// PlanOpts.Base) for every platform it locks.
+func (e *Engine) resolvePlan(ctx context.Context, t Target, ref spec.Ref, o PlanOpts) (*Plan, error) {
 	p := &Plan{Platform: e.Platform, AssetGlob: o.AssetGlob, Target: t}
 	if o.Platform != nil {
 		p.Platform = *o.Platform
 	}
-
-	if o.Expect != nil && o.Expect.URL != "" && !t.Authenticated && lockURLOwned(t, o.Expect) {
-		return e.expectedPlan(ctx, p, o)
-	}
-
 	if o.Expect != nil {
 		ref = spec.Ref{Kind: spec.RefTag, Value: o.Expect.Tag}
 	}
@@ -135,7 +149,7 @@ func (e *Engine) BuildPlanFor(ctx context.Context, t Target, ref spec.Ref, o Pla
 	if err := e.loadManifest(ctx, p); err != nil {
 		return nil, err
 	}
-	return e.finishPlan(ctx, p, o)
+	return p, nil
 }
 
 // finishPlan selects the asset and integrity source once the release is known.

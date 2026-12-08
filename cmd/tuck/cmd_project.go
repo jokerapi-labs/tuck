@@ -188,14 +188,19 @@ host is declared in tuck.toml, so the project works on every machine.`,
 				return err
 			}
 			f.Tools[tool] = ref
+			// Lock before saving: a tool that cannot be locked must not be
+			// left in tuck.toml, where it would break everyone's frozen sync.
+			if !noLock {
+				if err := a.runLock(cmd, f, filepath.Join(f.Dir, project.LockName), []string{tool}, false); err != nil {
+					a.p.Infof("%s was not added to %s", tool, path)
+					return err
+				}
+			}
 			if err := f.Save(path); err != nil {
 				return err
 			}
 			a.p.Successf("added %s = %q to %s", tool, ref, path)
-			if noLock {
-				return nil
-			}
-			return a.runLock(cmd, f, filepath.Join(f.Dir, project.LockName), []string{tool}, false)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&noLock, "no-lock", false, "do not update tuck.lock")
