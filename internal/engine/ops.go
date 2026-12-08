@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jokerapi-labs/tuck/internal/auth"
 	"github.com/jokerapi-labs/tuck/internal/config"
@@ -255,14 +257,38 @@ func (e *Engine) Doctor(ctx context.Context, offline bool) []Check {
 			add("network", "warn", "cannot reach api.github.com: "+strings.Split(err.Error(), "?")[0], "check your connection or proxy settings")
 		default:
 			resp.Body.Close()
-			rem := resp.Header.Get("X-RateLimit-Remaining")
-			lim := resp.Header.Get("X-RateLimit-Limit")
-			if lim == "60" {
-				add("network", "ok", fmt.Sprintf("github reachable; anonymous rate limit %s/%s per hour", rem, lim), "authenticate for a higher limit: tuck auth login gh")
-			} else {
-				add("network", "ok", fmt.Sprintf("github reachable; rate limit %s/%s", rem, lim), "")
-			}
+			status, detail, fix := rateLimitCheck(resp.Header.Get("X-RateLimit-Remaining"), resp.Header.Get("X-RateLimit-Limit"), resp.Header.Get("X-RateLimit-Reset"))
+			add("network", status, detail, fix)
 		}
 	}
 	return out
+}
+
+// rateLimitCheck turns GitHub's rate-limit headers into a doctor check. It
+// warns when requests are used up or nearly so, since installs will then fail.
+func rateLimitCheck(remaining, limit, reset string) (status, detail, fix string) {
+	rem, rerr := strconv.Atoi(remaining)
+	lim, lerr := strconv.Atoi(limit)
+	if rerr != nil || lerr != nil || lim <= 0 {
+		return "ok", "github reachable", ""
+	}
+	anon := lim <= 60
+	detail = fmt.Sprintf("github reachable; %d of %d API requests left this hour", rem, lim)
+	if anon {
+		detail = fmt.Sprintf("github reachable; %d of %d anonymous API requests left this hour", rem, lim)
+		fix = "authenticate for 5000 requests an hour: tuck auth login gh (or set GH_TOKEN)"
+	}
+	// An install takes about two requests; below ten, a few commands exhaust it.
+	if rem >= 10 && rem*10 >= lim {
+		return "ok", detail, fix
+	}
+	if secs, err := strconv.ParseInt(reset, 10, 64); err == nil && secs > 0 {
+		detail += "; resets at " + time.Unix(secs, 0).Local().Format(time.Kitchen)
+	}
+	if !anon {
+		fix = "wait for the reset; other tools using the same token share this limit"
+	} else if rem == 0 {
+		fix = "commands that need GitHub will fail until the reset; " + fix
+	}
+	return "warn", detail, fix
 }
