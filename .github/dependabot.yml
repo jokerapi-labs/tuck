@@ -8,3 +8,7 @@ updates:
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    ignore:
+      # 1.1.0 prints every bool flag as --flag[=true|false] in --help.
+      - dependency-name: github.com/spf13/pflag
+        versions: ["1.1.0"]
