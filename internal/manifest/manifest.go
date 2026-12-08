@@ -41,7 +41,7 @@ type Manifest struct {
 	Notes           string            `json:"postInstallMessage,omitempty"` // displayed, never executed
 }
 
-// Provenance declares expected attestation type (verification lands in v0.4).
+// Provenance declares expected attestation type (not verified yet; reported as a warning).
 type Provenance struct {
 	Type string `json:"type"`
 }

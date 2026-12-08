@@ -88,9 +88,9 @@ tools that changed and tells you. In CI, use `--frozen`.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: jokerapi-labs/tuck@v0.3.0   # a release tag; a commit SHA is safer still
+- uses: jokerapi-labs/tuck@v0.1.0   # a release tag; a commit SHA is safer still
   # with:
-  #   version: 0.3.0             # default: latest
+  #   version: 0.1.0             # default: latest
   #   working-directory: .
 ```
 
@@ -101,7 +101,7 @@ the job can read. For a private repository on another host, set its token on
 the step:
 
 ```yaml
-- uses: jokerapi-labs/tuck@v0.3.0
+- uses: jokerapi-labs/tuck@v0.1.0
   env:
     TUCK_TOKEN_GITLAB_CORP_EXAMPLE: ${{ secrets.CORP_GITLAB_TOKEN }}
 ```

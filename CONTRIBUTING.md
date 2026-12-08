@@ -1,6 +1,6 @@
 # Contributing
 
-- Go 1.24+. `go test -race ./...` must pass; `go vet ./...` must be clean.
+- Go 1.26+ (the toolchain in `go.mod` is downloaded automatically). `go test -race ./...` must pass; `go vet ./...` must be clean.
 - Security controls (verification, extraction, redirects, credentials) need a test that
   fails when the control is removed. Prefer table-driven tests; use `httptest` fakes, never
   the real network.

@@ -5,7 +5,7 @@
 #   curl -fsSL https://tuck.jokerapi.com/install.sh | sh
 #
 # Environment:
-#   TUCK_VERSION=0.3.0        install this version instead of the latest
+#   TUCK_VERSION=0.1.0        install this version instead of the latest
 #   TUCK_BIN_DIR=~/.local/bin where to put the tuck binary
 #
 # To also check build provenance, download the archive yourself and run

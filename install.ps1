@@ -4,7 +4,7 @@
 #   irm https://tuck.jokerapi.com/install.ps1 | iex
 #
 # Environment:
-#   TUCK_VERSION=0.3.0          install this version instead of the latest
+#   TUCK_VERSION=0.1.0          install this version instead of the latest
 #   TUCK_BIN_DIR=C:\path\dir    where to put tuck.exe
 #                               (default %LOCALAPPDATA%\Programs\tuck)
 #   TUCK_NO_MODIFY_PATH=1       do not add that directory to your user PATH

@@ -41,7 +41,7 @@
       "description": "Expected provenance type. When present, Tuck requires a valid attestation."
     },
     "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
-    "minTuck": { "type": "string", "description": "Minimum Tuck version, e.g. 0.3.0." },
+    "minTuck": { "type": "string", "description": "Minimum Tuck version, e.g. 0.1.0." },
     "postInstallMessage": { "type": "string", "maxLength": 1000, "description": "Shown after install. Never executed." }
   },
   "$defs": {

@@ -6,7 +6,7 @@ branding:
   color: blue
 inputs:
   version:
-    description: Tuck version to install, e.g. 0.3.0 (default latest)
+    description: Tuck version to install, e.g. 0.1.0 (default latest)
     required: false
     default: ""
   sync:

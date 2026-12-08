@@ -39,7 +39,7 @@ Every install records how it was verified. `tuck list` and `tuck audit` show it.
 
 | Tier | Source of the expected checksum |
 |---|---|
-| T3 | a verified build provenance attestation (planned for v0.4) |
+| T3 | a verified build provenance attestation (planned) |
 | T2 | a checksums file named by the publisher's `tuck.json` |
 | T1 | a checksums file found in the same release, or a digest reported by the host |
 | T0 | none (only with `--allow-unverified`) |

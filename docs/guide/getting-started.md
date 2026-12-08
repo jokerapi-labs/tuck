@@ -55,6 +55,10 @@ your platform, and how the download is verified (its *trust tier*):
 If Tuck picks the wrong asset, choose it yourself with
 `--asset '<glob>'`, e.g. `tuck in cli/cli --asset '*linux_amd64.tar.gz'`.
 
+If an archive holds several commands, Tuck links the one named after the
+repository. Use `--bin` to choose others: `tuck in sxyazi/yazi --bin yazi --bin ya`.
+Upgrades keep your choice.
+
 ## Everyday commands
 
 ```sh

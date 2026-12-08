@@ -25,7 +25,7 @@ tuck audit                     # tampering, repository changes, security advisor
 
 - **Zero-manifest.** Point it at `owner/repo`. Tuck picks the right asset for
   your OS, architecture and libc by name. That choice is tested against the
-  real releases of 50+ popular tools.
+  real releases of 100+ popular tools.
 - **Verified by default.** An install needs a checksum from the publisher (a
   checksums file or the host's asset digest), or an explicit
   `--allow-unverified`. When two sources exist, they must agree. Every install
@@ -89,7 +89,7 @@ unverified, failed audit), `4` auth or rate limit.
 | T0 | Unverified. Blocked unless `--allow-unverified`. |
 | T1 | Checksums file from the release, or the host-reported asset digest. |
 | T2 | Checksums file declared by the repository's `tuck.json`. |
-| T3 | Verified build provenance. *Planned for v0.4.* |
+| T3 | Verified build provenance. *Planned.* |
 
 ## Build and test
 
@@ -106,12 +106,22 @@ Try it without touching your real setup:
 | Area | State |
 |---|---|
 | Core CLI, lockfile, rollback, audit, setup, keychain auth | Working, tested |
-| GitHub, GitHub Enterprise, GitLab, Gitea/Forgejo | Working, tested against fakes; real-host smoke tests pending |
-| macOS, Linux, Windows | Working; Windows covered by unit tests, CI runs all three |
+| GitHub, GitLab | Working; tested against fakes and against the real releases of popular tools |
+| GitHub Enterprise, self-managed GitLab, Gitea/Forgejo | Working; tested against fakes |
+| macOS, Linux, Windows | Working; CI tests all three |
 | Manifest schema, `validate`, `init`, examples | Working |
-| Installers, release pipeline, GitHub Action | Written and linted; first exercised by the first tag |
-| Provenance verification (T3), signatures, catalog | Not built |
+| Provenance verification (T3), signature checks, catalog | Not built yet |
 
-Roadmap: [docs/plan.md](https://github.com/jokerapi-labs/tuck/blob/main/docs/plan.md).
+## Roadmap
+
+- **Verified provenance (T3):** check GitHub artifact attestations and Sigstore
+  bundles, binding each download to the workflow and commit that built it.
+- **Generic Git hosts:** install from any server that serves Git and release
+  files, without a host-specific API.
+- **Stability:** freeze the CLI, `tuck.json` (manifestVersion 1) and the
+  lockfile format for 1.0, after an external security review.
+
+Ideas and bug reports are welcome in
+[issues](https://github.com/jokerapi-labs/tuck/issues).
 
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · License: [Apache-2.0](LICENSE)
