@@ -76,6 +76,72 @@ func TestFindBins(t *testing.T) {
 			t.Fatalf("%v %v", b, err)
 		}
 	})
+	t.Run("dot-separated platform suffix takes repo name", func(t *testing.T) {
+		needExecBits(t)
+		for file, want := range map[string]string{
+			"direnv.darwin-arm64":                         "direnv",
+			"mc.linux-amd64.RELEASE.2025-08-13T08-35-41Z": "mc",
+			"sops-v3.9.0.darwin.arm64":                    "sops",
+			"tool.sh":                                     "tool.sh", // a dot without a platform is a real name
+			"tool.v2":                                     "tool.v2",
+		} {
+			d := t.TempDir()
+			repo := strings.SplitN(strings.SplitN(file, ".", 2)[0], "-", 2)[0]
+			write(t, d, file, "x", 0o755)
+			b, err := FindBins(d, repo, nil, "linux")
+			if err != nil || len(b) != 1 || b[0].Name != want {
+				t.Errorf("%s: got %v %v; want %q", file, b, err, want)
+			}
+		}
+	})
+	t.Run("shared libraries are not commands (helix)", func(t *testing.T) {
+		needExecBits(t)
+		d := t.TempDir()
+		write(t, d, "helix-25.07.1-aarch64-macos/hx", "x", 0o755)
+		for _, lib := range []string{"ada.so", "adl.so", "agda.so"} {
+			write(t, d, "helix-25.07.1-aarch64-macos/runtime/grammars/"+lib, "\x7fELF", 0o755)
+		}
+		write(t, d, "helix-25.07.1-aarch64-macos/lib/libfoo.so.1.2", "\x7fELF", 0o755)
+		write(t, d, "helix-25.07.1-aarch64-macos/lib/libbar.dylib", "x", 0o755)
+		b, err := FindBins(d, "helix", nil, "darwin")
+		if err != nil || len(b) != 1 || b[0].Name != "hx" {
+			t.Fatalf("%v %v", b, err)
+		}
+	})
+	t.Run("lone binary not named after the repo loses its platform suffix", func(t *testing.T) {
+		needExecBits(t)
+		for file, want := range map[string]string{
+			"shfmt_v3.15.0_darwin_arm64": "shfmt", // repo mvdan/sh
+			"faas-cli-darwin-arm64":      "faas-cli",
+			"tool-2-linux-amd64":         "tool",
+			"rg":                         "rg",
+			"my-tool":                    "my-tool", // no platform: name kept
+			"tool-v2":                    "tool-v2",
+			"darwin-arm64":               "darwin-arm64", // nothing would be left
+		} {
+			d := t.TempDir()
+			write(t, d, file, "x", 0o755)
+			b, err := FindBins(d, "unrelated", nil, "linux")
+			if err != nil || len(b) != 1 || b[0].Name != want {
+				t.Errorf("%s: got %v %v; want %q", file, b, err, want)
+			}
+		}
+	})
+	t.Run("the platform build wins over helper scripts (yq)", func(t *testing.T) {
+		needExecBits(t)
+		d := t.TempDir()
+		write(t, d, "yq_darwin_arm64", "x", 0o755)
+		write(t, d, "install-man-page.sh", "x", 0o755)
+		b, err := FindBins(d, "yq", nil, "darwin")
+		if err != nil || len(b) != 1 || b[0].Name != "yq" || b[0].Path != "yq_darwin_arm64" {
+			t.Fatalf("%v %v", b, err)
+		}
+		// Two platform builds of the tool are still a question for the user.
+		write(t, d, "yq_darwin_amd64", "x", 0o755)
+		if _, err := FindBins(d, "yq", nil, "darwin"); err == nil {
+			t.Fatal("two platform builds must not be guessed between")
+		}
+	})
 	t.Run("several unrelated executables is an error", func(t *testing.T) {
 		needExecBits(t)
 		d := t.TempDir()

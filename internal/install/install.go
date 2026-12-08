@@ -113,8 +113,21 @@ func FindBins(root, repoName string, wanted []string, goos string) ([]state.Bin,
 		name := linkName(exes[0])
 		if isPlatformSuffixed(exes[0], repoName) {
 			name = repoName // jq-linux-amd64 -> jq
+		} else if short := stripPlatform(name); short != "" {
+			name = short // shfmt_v3.15.0_darwin_arm64 (repo mvdan/sh) -> shfmt
 		}
 		return []state.Bin{{Name: name, Path: exes[0]}}, nil
+	}
+	// Several executables, but exactly one is the tool built for a platform
+	// (yq_darwin_arm64 next to install-man-page.sh): that is the command.
+	var built []string
+	for _, e := range exes {
+		if namesPlatform(e, repoName) {
+			built = append(built, e)
+		}
+	}
+	if len(built) == 1 {
+		return []state.Bin{{Name: repoName, Path: built[0]}}, nil
 	}
 	return nil, fmt.Errorf("found several executables (%s) and none is named %q; use --bin <name> to choose", strings.Join(exes, ", "), repoName)
 }
@@ -131,10 +144,72 @@ func linkName(rel string) string {
 	return strings.TrimSuffix(b, ".exe")
 }
 
-// isPlatformSuffixed reports whether a lone binary looks like "<repo>-<os>-<arch>".
+// isPlatformSuffixed reports whether a lone binary looks like
+// "<repo>-<os>-<arch>" or "<repo>_<...>", or "<repo>.<platform>"
+// (direnv.darwin-arm64, mc.linux-amd64.RELEASE...). After a dot, the rest
+// must name a platform, so a lone script such as "tool.sh" keeps its name.
 func isPlatformSuffixed(rel, repo string) bool {
 	b := strings.ToLower(filepath.Base(rel))
-	return strings.HasPrefix(b, strings.ToLower(repo)+"-") || strings.HasPrefix(b, strings.ToLower(repo)+"_")
+	r := strings.ToLower(repo)
+	if strings.HasPrefix(b, r+"-") || strings.HasPrefix(b, r+"_") {
+		return true
+	}
+	return strings.HasPrefix(b, r+".") && namesPlatform(rel, repo)
+}
+
+// namesPlatform reports whether a file is "<repo>" followed by a separator
+// and a name that includes an OS or architecture (yq_darwin_arm64,
+// direnv.darwin-arm64).
+func namesPlatform(rel, repo string) bool {
+	b := strings.TrimSuffix(strings.ToLower(filepath.Base(rel)), ".exe")
+	r := strings.ToLower(repo)
+	if len(b) <= len(r)+1 || !strings.HasPrefix(b, r) || !strings.ContainsRune("-_.", rune(b[len(r)])) {
+		return false
+	}
+	for _, t := range strings.FieldsFunc(b[len(r)+1:], func(c rune) bool { return c == '.' || c == '-' || c == '_' }) {
+		if platformWords[t] {
+			return true
+		}
+	}
+	return false
+}
+
+// stripPlatform cuts a binary's name before its first version or platform
+// token when the rest names a platform: "shfmt_v3.15.0_darwin_arm64" gives
+// "shfmt", "faas-cli-darwin-arm64" gives "faas-cli". It returns "" when the
+// name has no platform in it or nothing would be left.
+func stripPlatform(name string) string {
+	isSep := func(c byte) bool { return c == '-' || c == '_' || c == '.' }
+	lower := strings.ToLower(name)
+	cut, hasPlatform, seenName := -1, false, false
+	for i := 0; i < len(lower); {
+		j := i
+		for j < len(lower) && !isSep(lower[j]) {
+			j++
+		}
+		t := lower[i:j]
+		isVer := len(t) > 0 && (t[0] >= '0' && t[0] <= '9' || len(t) > 1 && t[0] == 'v' && t[1] >= '0' && t[1] <= '9')
+		if platformWords[t] {
+			hasPlatform = true
+		}
+		switch {
+		case !isVer && !platformWords[t]:
+			seenName = true
+		case cut < 0 && seenName:
+			cut = i - 1 // the separator before this token
+		}
+		i = j + 1
+	}
+	if !hasPlatform || cut <= 0 {
+		return ""
+	}
+	return name[:cut]
+}
+
+// platformWords are OS and architecture names seen in release file names.
+var platformWords = map[string]bool{
+	"darwin": true, "macos": true, "osx": true, "linux": true, "windows": true, "win": true, "freebsd": true,
+	"amd64": true, "x86": true, "x64": true, "arm64": true, "aarch64": true, "386": true, "i686": true, "arm": true, "universal": true,
 }
 
 // listExecutables returns slash-separated relative paths of executable regular
@@ -170,7 +245,23 @@ func listExecutables(root, goos string) ([]string, error) {
 	return out, err
 }
 
+// isLibrary reports whether a file name is a shared library or object file.
+// Those often carry the exec bit or an ELF/Mach-O header (helix ships its
+// tree-sitter grammars as runtime/grammars/*.so) but are never commands.
+func isLibrary(path string) bool {
+	b := strings.ToLower(filepath.Base(path))
+	for _, ext := range []string{".so", ".dylib", ".dll", ".a", ".o", ".node", ".bundle"} {
+		if strings.HasSuffix(b, ext) {
+			return true
+		}
+	}
+	return strings.Contains(b, ".so.") // libfoo.so.1.2
+}
+
 func isExecutable(path string, d fs.DirEntry, goos string) bool {
+	if isLibrary(path) {
+		return false
+	}
 	info, err := d.Info()
 	if err != nil {
 		return false
