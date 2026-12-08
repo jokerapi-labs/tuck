@@ -43,9 +43,9 @@ homebrew_casks:
       email: noreply@jokerapi.com
     hooks:
       post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/tuck"]
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/tuck"]
           end
 changelog:
   sort: asc
