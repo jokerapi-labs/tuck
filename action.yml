@@ -52,7 +52,8 @@ runs:
         Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $home_ 'bin')
     - id: version
       shell: bash
-      run: echo "version=$(tuck version --json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "version=$(tuck version --json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')" >> "$GITHUB_OUTPUT"
     - name: Install locked tools
       if: inputs.sync == 'true'
       shell: bash
