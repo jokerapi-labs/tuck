@@ -24,17 +24,20 @@ checksum:
   name_template: "tuck_{{ .Version }}_checksums.txt"
   algorithm: sha256
 release:
+  # v1.2.3-rc.1 is published as a pre-release, never as "latest".
+  prerelease: auto
   extra_files:
     - glob: ./install.sh
     - glob: ./install.ps1
-# Published only when the release job has a token for the tap repository.
+# Published only when the release job has a token for the tap repository, and
+# never for a pre-release ("auto").
 homebrew_casks:
   - name: tuck
     repository:
       owner: jokerapi-labs
       name: homebrew-tap
       token: '{{ envOrDefault "HOMEBREW_TAP_TOKEN" "" }}'
-    skip_upload: '{{ if isEnvSet "HOMEBREW_TAP_TOKEN" }}false{{ else }}true{{ end }}'
+    skip_upload: '{{ if isEnvSet "HOMEBREW_TAP_TOKEN" }}auto{{ else }}true{{ end }}'
     homepage: https://tuck.jokerapi.com
     description: Install developer tools from Git release assets, verified
     license: Apache-2.0
