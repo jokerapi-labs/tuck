@@ -16,6 +16,7 @@ relative_links:
 exclude:
   - docs/plan.md
   - docs/plan-v1-archive.md
+  - docs/status-report.md
 include:
   - install.sh
   - install.ps1

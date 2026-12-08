@@ -3,3 +3,8 @@
 *.test
 *.out
 .DS_Store
+
+# Internal planning documents: kept locally, never committed.
+/docs/plan.md
+/docs/plan-v1-archive.md
+/docs/status-report.md
