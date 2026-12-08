@@ -61,8 +61,9 @@ func Lookup(p config.Paths, want verify.Checksum, assetName string) (string, boo
 	if err != nil {
 		return "", false
 	}
-	defer f.Close()
-	if err := verify.Check(f, assetName, want); err != nil {
+	err = verify.Check(f, assetName, want)
+	f.Close() // before removing: Windows cannot delete an open file
+	if err != nil {
 		_ = os.Remove(path) // corrupt cache entry
 		return "", false
 	}
@@ -135,16 +136,17 @@ func Store(p config.Paths, res Result, assetName string) (string, error) {
 		if oerr != nil {
 			return "", err
 		}
-		defer in.Close()
 		out, cerr := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 		if cerr != nil {
+			in.Close()
 			return "", cerr
 		}
-		if _, cerr = io.Copy(out, in); cerr != nil {
-			out.Close()
+		_, cerr = io.Copy(out, in)
+		in.Close() // before removing: Windows cannot delete an open file
+		if cerr = errors.Join(cerr, out.Close()); cerr != nil {
+			_ = os.Remove(dst)
 			return "", cerr
 		}
-		out.Close()
 		_ = os.Remove(res.Path)
 	}
 	return dst, nil
