@@ -56,7 +56,7 @@ These work with every command.
 - [`tuck lock`](#tuck-lock): Resolve tuck.toml into tuck.lock
 - [`tuck out`](#tuck-out): Uninstall packages managed by Tuck
 - [`tuck peek`](#tuck-peek): Show a package's source, versions and what would be installed
-- [`tuck pin`](#tuck-pin): Pin a package so upgrades leave it alone
+- [`tuck pin`](#tuck-pin): Pin a package so `tuck up` leaves it alone
 - [`tuck rollback`](#tuck-rollback): Switch back to the previously installed version
 - [`tuck search`](#tuck-search): Search a host for repositories to install
 - [`tuck self-update`](#tuck-self-update): Update the tuck binary itself
@@ -705,7 +705,7 @@ Flags:
 
 ## tuck pin
 
-Pin a package so upgrades leave it alone
+Pin a package so `tuck up` leaves it alone
 
 ```
 tuck pin <package> [version]

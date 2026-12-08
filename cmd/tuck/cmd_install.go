@@ -499,7 +499,7 @@ func (a *app) cmdPin() *cobra.Command {
 	return &cobra.Command{
 		Use:               "pin <package> [version]",
 		ValidArgsFunction: completeInstalled,
-		Short:             "Pin a package so upgrades leave it alone",
+		Short:             "Pin a package so `tuck up` leaves it alone",
 		Example: `  tuck pin ripgrep            keep the installed version
   tuck pin ripgrep 14.1.0     install and keep 14.1.0`,
 		Long: "Pin an installed package at its current version, or install and pin a specific version.",
