@@ -83,8 +83,12 @@ func (w *writer) extract(src, name string) error {
 	}
 }
 
+// maxXZDict limits the memory an .xz file can make the decoder use. `xz -9`
+// needs 64 MiB.
+const maxXZDict = 128 << 20
+
 func newXZ(r io.Reader) (io.Reader, error) {
-	return xz.ReaderConfig{SingleStream: true}.NewReader(bufio.NewReader(r))
+	return xz.ReaderConfig{SingleStream: true, DictCap: maxXZDict}.NewReader(bufio.NewReader(r))
 }
 
 // exeName gives a bare executable the ".exe" Windows needs to run it

@@ -5,7 +5,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -447,4 +449,43 @@ func mustRead(f *testing.F, p string) []byte {
 		f.Fatal(err)
 	}
 	return b
+}
+
+// An .xz header can ask for a dictionary of up to 4 GiB, whatever the size of
+// the file.
+func TestXZDictionaryLimit(t *testing.T) {
+	var buf bytes.Buffer
+	xw, err := xz.NewWriter(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xw.Write([]byte("binary"))
+	xw.Close()
+	withDict := func(code byte) []byte {
+		b := bytes.Clone(buf.Bytes())
+		// The block header follows the 12-byte stream header: size, flags,
+		// filter ID (0x21 is LZMA2), properties size, dictionary size, ..., CRC32.
+		h := b[12 : 12+(int(b[12])+1)*4]
+		if h[1] != 0 || h[2] != 0x21 || h[3] != 1 {
+			t.Fatalf("unexpected block header % x", h)
+		}
+		h[4] = code
+		binary.LittleEndian.PutUint32(h[len(h)-4:], crc32.ChecksumIEEE(h[:len(h)-4]))
+		return b
+	}
+	for _, c := range []struct {
+		name string
+		code byte
+		ok   bool
+	}{
+		{"64 MiB", 28, true},
+		{"128 MiB", 30, true},
+		{"192 MiB", 31, false},
+		{"4 GiB", 40, false},
+	} {
+		err := Extract(writeTmp(t, "a.xz", withDict(c.code)), "tool.xz", t.TempDir(), Limits{})
+		if (err == nil) != c.ok {
+			t.Errorf("%s dictionary: got error %v, want ok=%v", c.name, err, c.ok)
+		}
+	}
 }
