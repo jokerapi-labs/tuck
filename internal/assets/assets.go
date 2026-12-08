@@ -96,11 +96,25 @@ func Select(all []provider.Asset, p platform.Platform, o Options) (Selection, er
 		pool = noOS
 	}
 
+	// On Linux and Windows, a release that names architectures for some
+	// assets and not for one ("volta-linux" next to "volta-linux-arm") means
+	// the unnamed one is the x86-64 build, so it is no fallback for others.
+	// (Unnamed macOS builds are often universal, so macOS keeps the fallback.)
+	namesArch := false
+	for _, c := range pool {
+		if len(c.f.arches) > 0 {
+			namesArch = true
+			break
+		}
+	}
 	var best []scored
 	for _, c := range pool {
 		s := c.f.archFit(p)
 		if s == 0 {
 			continue // names another architecture
+		}
+		if len(c.f.arches) == 0 && namesArch && p.OS != "darwin" && p.Arch != "amd64" {
+			continue
 		}
 		c.score = s*10 + c.f.bonus(p)
 		best = append(best, c)
@@ -109,17 +123,58 @@ func Select(all []provider.Asset, p platform.Platform, o Options) (Selection, er
 		return Selection{}, &NoMatchError{Platform: p, Available: names, Unsupported: unsupported}
 	}
 	sort.SliceStable(best, func(i, j int) bool { return best[i].score > best[j].score })
+	top := best[0]
 	if len(best) > 1 && best[0].score == best[1].score {
-		var tied []string
+		var tied []scored
+		var names []string
 		for _, b := range best {
 			if b.score == best[0].score {
-				tied = append(tied, b.a.Name)
+				tied = append(tied, b)
+				names = append(names, b.a.Name)
 			}
 		}
-		return Selection{}, &AmbiguousError{Candidates: tied}
+		pick, ok := sameBuild(tied)
+		if !ok {
+			return Selection{}, &AmbiguousError{Candidates: names}
+		}
+		top = pick
 	}
-	top := best[0]
 	return Selection{Asset: top.a, Score: top.score, Rosetta: top.f.rosettaFor(p)}, nil
+}
+
+// compressionRank orders copies of one build: xz is usually the smallest
+// download, then gz, then bz2, then an uncompressed file.
+func compressionRank(ext string) int {
+	switch ext {
+	case ".xz":
+		return 0
+	case ".gz":
+		return 1
+	case ".bz2":
+		return 2
+	}
+	return 3
+}
+
+// sameBuild resolves a tie between assets whose names say the same thing
+// about the build and differ only in spelling, version text or single-file
+// compression: forgejo-linux-amd64 and forgejo-linux-amd64.xz;
+// lefthook_Linux_aarch64 and lefthook_Linux_arm64; step_darwin_arm64 and
+// step_darwin_0.31.0_arm64. They claim the same platform, and the checksum
+// is still verified, so the smallest download is taken (then the first name,
+// so the choice is stable). Any other tie stays ambiguous.
+func sameBuild(tied []scored) (scored, bool) {
+	best := 0
+	for i, c := range tied {
+		if c.f.key != tied[0].f.key {
+			return scored{}, false
+		}
+		ri, rb := compressionRank(c.f.ext), compressionRank(tied[best].f.ext)
+		if ri < rb || ri == rb && c.a.Name < tied[best].a.Name {
+			best = i
+		}
+	}
+	return tied[best], true
 }
 
 func selectGlob(all []provider.Asset, p platform.Platform, glob string) (Selection, error) {
@@ -164,9 +219,13 @@ type facts struct {
 	legacy       int    // legacy spellings (osx, linux64, win64) next to modern ones
 	extra        int    // name tokens that are neither the tool, a version, nor a platform
 	ext          string
-	supported    bool // Tuck can extract it
-	ancillary    bool // checksum/signature/sbom/etc
-	nonPortable  bool // deb/rpm/dmg/msi/...
+	// key is the name reduced to what it says about the build: the tool's
+	// words and each platform token's meaning, without version numbers or
+	// spelling (aarch64 = arm64). Equal keys mean the same build.
+	key         string
+	supported   bool // Tuck can extract it
+	ancillary   bool // checksum/signature/sbom/etc
+	nonPortable bool // deb/rpm/dmg/msi/...
 }
 
 var ancillarySuffixes = []string{
@@ -267,6 +326,7 @@ func classify(name, tool string) facts {
 	}) {
 		toolTokens[t] = true
 	}
+	f.key = buildKey(tokens)
 	for _, t := range tokens {
 		ms, known := tokenMap[t]
 		if legacyTokens[t] {
@@ -300,6 +360,35 @@ func classify(name, tool string) facts {
 		f.oses["windows"] = true
 	}
 	return f
+}
+
+// buildKey canonicalizes name tokens (see facts.key). A dotted version
+// (2.3.1, v0.11.0) is a run of several numeric tokens and is dropped; a lone
+// one such as the "v3" in "amd64-v3" (a CPU level) is kept.
+func buildKey(tokens []string) string {
+	var parts []string
+	for i := 0; i < len(tokens); i++ {
+		if versionToken(tokens[i]) {
+			j := i
+			for j < len(tokens) && versionToken(tokens[j]) {
+				j++
+			}
+			if j-i >= 2 {
+				i = j - 1
+				continue
+			}
+		}
+		t := tokens[i]
+		if neutralTokens[t] {
+			continue
+		}
+		if ms, ok := tokenMap[t]; ok {
+			parts = append(parts, strings.Join(ms, "+"))
+			continue
+		}
+		parts = append(parts, t)
+	}
+	return strings.Join(parts, " ")
 }
 
 // versionToken reports whether t is a version fragment: 1, 14, v2, rc1.

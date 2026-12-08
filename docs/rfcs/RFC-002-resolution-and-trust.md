@@ -54,7 +54,11 @@ role. Then:
    builds.
 3. **Architecture fit**, in order: exact match; macOS `universal`; on Apple
    Silicon, an `amd64` macOS build (flagged as running under Rosetta 2); no
-   architecture named. Assets for other architectures are excluded.
+   architecture named. Assets for other architectures are excluded. On Linux
+   and Windows, when some assets for the OS name an architecture, an asset
+   that names none is taken to be the x86-64 build and is not used for other
+   architectures (`volta-linux` next to `volta-linux-arm`). Unnamed macOS
+   builds keep the fallback, because they are often universal.
 4. **Tie-breakers** (never outweighing architecture fit):
    - an archive over a bare binary;
    - the platform's native format (`.zip` on Windows, `.tar.gz` elsewhere);
@@ -67,10 +71,18 @@ role. Then:
    - names with no tokens beyond the tool name, version and platform (for a
      repository `kubectx`, `kubectx_…` over `kubens_…`).
 5. If two or more assets still tie, selection fails with the list of
-   candidates. Clients MUST NOT pick one arbitrarily.
+   candidates. Clients MUST NOT pick one arbitrarily. The one exception is
+   assets whose names say the same thing about the build: the same words
+   once each platform token is reduced to its meaning (`aarch64` = `arm64`,
+   `Linux-64bit` = `linux-amd64`), ignoring a dotted version (`2.3.1`) and
+   single-file compression (`.xz`, `.gz`, `.bz2`) or `.exe`. These claim the
+   same platform and are still checksum-verified, so the smallest download is
+   chosen (`.xz`, `.gz`, `.bz2`, then uncompressed), then the first name in
+   byte order. A lone token is not ignored: `amd64-v3` is a different build
+   from `amd64` (it needs a newer CPU).
 
 The conformance corpus is `internal/assets/testdata`: the asset lists of more
-than fifty real releases with reviewed picks for five platforms.
+than a hundred real releases with reviewed picks for five platforms.
 
 ## 3. Checksums
 
