@@ -43,11 +43,13 @@ jobs:
         run: |
           git ls-files -z '*.yml' '*.yaml' |
             xargs -0 -n1 python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))'
+      - name: actionlint (workflows, with shellcheck on their scripts)
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: shellcheck
         run: shellcheck install.sh
       - name: goreleaser config
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with: { version: "~> v2", args: check }
+        with: { version: v2.20.5, args: check }
   fuzz:
     runs-on: ubuntu-latest
     steps:
