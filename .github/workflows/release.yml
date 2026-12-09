@@ -1,10 +1,44 @@
 name: release
+# Pushing a tag vX.Y.Z (or vX.Y.Z-rc.N) releases that commit:
+#   gate      the tag is a commit on main that passed CI there
+#   release   (after approval in the `release` environment) build, upload as a
+#             draft, attest provenance, then publish; stable releases also
+#             update the Homebrew tap
+#   smoke     install the published release on Linux, macOS and Windows
 on:
   push:
     tags: ["v*"]
 permissions: {}
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
-  goreleaser:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: The tag names a version
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
+            { echo "::error::$GITHUB_REF_NAME is not vX.Y.Z or vX.Y.Z-pre"; exit 1; }
+      - name: The tagged commit is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+            { echo "::error::$GITHUB_SHA is not on main; tag a commit from main"; exit 1; }
+      - name: CI passed for this commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success" --jq .total_count)
+          [ "$n" -gt 0 ] ||
+            { echo "::error::CI has not passed for $GITHUB_SHA on main yet; when it has, re-run this workflow"; exit 1; }
+
+  release:
+    needs: gate
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -17,14 +51,97 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod, cache: false }
       - run: go test -count=1 ./...
+      # Uploads everything to a draft release (see .goreleaser.yaml).
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with: { version: "~> v2", args: release --clean }
+        with: { version: v2.20.5, args: release --clean }
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       - id: sums
         run: echo "path=dist/tuck_${GITHUB_REF_NAME#v}_checksums.txt" >> "$GITHUB_OUTPUT"
-      # Provenance for every file listed in the checksums file. `tuck` and
-      # `gh attestation verify` check it against this repository and workflow.
+      # Provenance for every file listed in the checksums file, recorded before
+      # anyone can download them. `gh attestation verify` checks it against
+      # this repository and workflow.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-checksums: "${{ steps.sums.outputs.path }}" }
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=true
+          [[ "$GITHUB_REF_NAME" == *-* ]] && latest=false
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"
+      - name: Update the Homebrew tap
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set, so the Homebrew tap was not updated"
+            exit 0
+          fi
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/jokerapi-labs/homebrew-tap.git" "$RUNNER_TEMP/tap"
+          mkdir -p "$RUNNER_TEMP/tap/Casks"
+          cp dist/homebrew/Casks/tuck.rb "$RUNNER_TEMP/tap/Casks/tuck.rb"
+          cd "$RUNNER_TEMP/tap"
+          git add Casks/tuck.rb
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=tuck-release -c user.email=noreply@jokerapi.com commit -m "tuck ${GITHUB_REF_NAME#v}"
+          git push origin HEAD
+
+  smoke:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: install.sh from the release
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/install.sh" |
+            TUCK_VERSION="$v" TUCK_BIN_DIR="$RUNNER_TEMP/sh" sh
+          got=$("$RUNNER_TEMP/sh/tuck" version --json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')
+          [ "$got" = "$v" ] || { echo "::error::install.sh installed '$got', expected $v"; exit 1; }
+      - name: install.ps1 from the release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $v = "$env:GITHUB_REF_NAME".Substring(1)
+          $env:TUCK_VERSION = $v
+          $env:TUCK_BIN_DIR = Join-Path $env:RUNNER_TEMP 'ps'
+          $env:TUCK_NO_MODIFY_PATH = '1'
+          irm "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/install.ps1" | iex
+          $got = (& (Join-Path $env:TUCK_BIN_DIR 'tuck.exe') version --json | ConvertFrom-Json).version
+          if ($got -ne $v) { throw "install.ps1 installed '$got', expected $v" }
+      - name: The GitHub Action
+        id: action
+        uses: ./
+        with:
+          version: ${{ github.ref_name }}
+          sync: "false"
+      - name: The installed tuck installs a tool
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "${{ steps.action.outputs.version }}" = "${GITHUB_REF_NAME#v}" ] ||
+            { echo "::error::the Action reports version '${{ steps.action.outputs.version }}'"; exit 1; }
+          tuck in junegunn/fzf --yes
+          tuck ls
+          fzf --version
+      - name: Provenance verifies
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern '*_linux_amd64.tar.gz' --dir "$RUNNER_TEMP/a"
+          gh attestation verify "$RUNNER_TEMP"/a/*_linux_amd64.tar.gz --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
